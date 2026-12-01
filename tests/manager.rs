@@ -50,7 +50,32 @@ fn install_binary_and_manage_lifecycle() {
             .arg(&binary),
     );
     let path = binary.to_str().unwrap();
-    call(dir, &["install", path], true);
+    let installed = call(dir, &["install", path, "--as", "logs"], true);
+    assert!(installed.contains("dm logs --help"));
+    assert!(call(dir, &["logs", "--help"], true).contains("sample.log"));
+    assert!(call(dir, &["logs", "-h"], true).contains("UTF-8"));
+    #[cfg(unix)]
+    {
+        let home = "user's dm home";
+        let installed = call(
+            dir,
+            &["--home", home, "install", path, "--as", "log-count"],
+            true,
+        );
+        let command = installed
+            .lines()
+            .find_map(|line| line.strip_prefix("用法示例：dm "))
+            .unwrap();
+        let help = checked(
+            Command::new("sh")
+                .current_dir(dir)
+                .env("DM_BINARY", env!("CARGO_BIN_EXE_dm"))
+                .arg("-c")
+                .arg(format!(r#""$DM_BINARY" {command}"#)),
+        );
+        assert!(help.contains("sample.log"));
+    }
+    assert!(call(dir, &["install", path, "--replace"], true).contains("dm logs --help"));
     call(dir, &["install", path], false);
     assert!(call(dir, &["list"], true).contains("@guangl/log-levels\tfile\t1.0"));
     // Release download clients may save binaries without execute permission.
@@ -734,6 +759,7 @@ fn json_plugin_metadata_round_trips_through_show() {
     let info = serde_json::json!({
         "api_version": 1, "id": "@test/sample", "version": "1.0",
         "name": "示例", "description": "format test",
+        "example": "report --last 10",
         "hooks": ["pre_remove"],
         "config": {"enabled": {"description": "开关", "default": true}}
     });
@@ -751,6 +777,15 @@ fn json_plugin_metadata_round_trips_through_show() {
     ))
     .unwrap();
     assert_eq!(toml["config"]["enabled"]["default"].as_bool(), Some(true));
+    let malformed = info
+        .to_string()
+        .replace("report --last 10", r"report\n--last 10");
+    fs::write(
+        &script,
+        format!("#!/bin/sh\nprintf '%s\\n' '{malformed}'\n"),
+    )
+    .unwrap();
+    assert!(call(dir, &["install", "plugin", "--replace"], false).contains("非空单行参数文本"));
     call(dir, &["show", "@test/sample", "--format", "csv"], false);
     call(
         dir,

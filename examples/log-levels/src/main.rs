@@ -11,6 +11,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 id = "@guangl/log-levels"
 name = "日志级别统计"
 description = "按行统计含 ERROR 或 WARN 级别标记的日志"
+example = "--help"
 version = "{}""#,
             env!("CARGO_PKG_VERSION")
         );
@@ -18,6 +19,12 @@ version = "{}""#,
     }
     if args.next().is_some() {
         return Err("只接受一个日志文件".into());
+    }
+    if first == "--help" || first == "-h" {
+        println!(
+            "按行统计 UTF-8 日志中的 ERROR 和 WARN 标记。\n用法：在命令后指定一个达梦日志文件，例如 sample.log。"
+        );
+        return Ok(());
     }
     let mut errors = 0u64;
     let mut warnings = 0u64;

@@ -68,7 +68,17 @@ pub async fn execute(
             manifest,
             files_dir,
             replace,
-        } => transfer::restore(&config, &manifest, false, files_dir.as_deref(), replace).await?,
+        } => {
+            transfer::restore(
+                &config,
+                &manifest,
+                false,
+                files_dir.as_deref(),
+                replace,
+                home.as_deref(),
+            )
+            .await?
+        }
         Action::Download {
             release: repo,
             target,
@@ -98,7 +108,8 @@ pub async fn execute(
             replace,
         } => {
             if let Some(path) = offline {
-                return transfer::restore(&config, &path, true, None, replace).await;
+                return transfer::restore(&config, &path, true, None, replace, home.as_deref())
+                    .await;
             }
             let requested_id = file
                 .as_ref()
@@ -144,10 +155,11 @@ pub async fn execute(
                 )
             };
             candidate.info.local_command = local_command;
-            let id = candidate
+            let info = candidate
                 .publish(&config, origin, install::Publish::Install { replace })
                 .await?;
-            println!("已安装 {id}");
+            println!("已安装 {}", info.id);
+            install::print_example(&config, &info, home.as_deref());
         }
         Action::Rollback { id } => blocking(move || install::rollback(&config, &id)).await?,
         Action::Remove { id } => {

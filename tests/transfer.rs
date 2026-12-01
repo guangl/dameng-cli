@@ -886,8 +886,14 @@ fn restore_keeps_local_commands_in_manifests_and_bundles() {
     let source = dir.join("source");
     let call = |home: &Path, args: &[&str], ok| run(home, dir, dir, args, ok);
     for owner in ["alice", "bob"] {
-        script(&dir.join(owner), &plugin(&format!("@{owner}/scan"), "1"));
-        call(&source, &["install", owner], true);
+        let code =
+            plugin(&format!("@{owner}/scan"), "1") + "echo 'example = \"--dameng-plugin-info\"'\n";
+        script(&dir.join(owner), &code);
+        let output = call(&source, &["install", owner], true);
+        assert_eq!(
+            output.contains("dm scan --dameng-plugin-info"),
+            owner == "alice"
+        );
     }
     call(&source, &["rename", "@bob/scan", "scan-b"], true);
     call(&source, &["export", "snapshot.toml"], true);
@@ -898,7 +904,9 @@ fn restore_keeps_local_commands_in_manifests_and_bundles() {
         ("offline", vec!["install", "--offline", "kit"]),
     ] {
         let dest = dir.join(home);
-        call(&dest, &args, true);
+        let output = call(&dest, &args, true);
+        assert!(output.contains("dm scan-b --dameng-plugin-info"));
+        assert!(output.contains("dm scan --dameng-plugin-info"));
         let show = || call(&dest, &["show", "@bob/scan", "--format", "json"], true);
         assert!(show().contains("scan-b"));
         call(&dest, &["scan-b", "--dameng-plugin-info"], true);

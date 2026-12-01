@@ -434,6 +434,7 @@ pub async fn restore(
     offline: bool,
     files: Option<&Path>,
     replace: bool,
+    home: Option<&Path>,
 ) -> Result<()> {
     let manifest_path = if offline {
         path.join("manifest.toml")
@@ -589,10 +590,17 @@ pub async fn restore(
         }
         db.conn.execute_batch("COMMIT")?;
     }
+    let mut examples = Vec::new();
     for item in pending {
         let mode = install::Publish::Restore(item.previous, item.legacy_id);
-        let id = item.candidate.publish(config, item.origin, mode).await?;
-        println!("已恢复 {id}");
+        let info = item.candidate.publish(config, item.origin, mode).await?;
+        println!("已恢复 {}", info.id);
+        if info.capabilities.example.is_some() {
+            examples.push(info);
+        }
+    }
+    for info in examples {
+        install::print_example(config, &info, home);
     }
     Ok(())
 }

@@ -183,7 +183,7 @@ impl Candidate {
         config: &Config,
         origin: Source,
         mode: Publish,
-    ) -> Result<String> {
+    ) -> Result<PluginInfo> {
         let legacy_id = match &mode {
             Publish::Upgrade(previous) if previous.legacy_id.as_ref() == Some(&self.info.id) => {
                 Some(std::mem::replace(
@@ -294,7 +294,7 @@ impl Candidate {
                     message
                 }
             })?;
-        Ok(id)
+        Ok(info)
     }
 }
 
@@ -333,6 +333,40 @@ pub fn rollback(config: &Config, id: &str) -> Result<()> {
         current.info.version, previous.info.version
     );
     Ok(())
+}
+
+pub fn print_example(config: &Config, info: &PluginInfo, home: Option<&Path>) {
+    if info.capabilities.example.is_none() {
+        return;
+    }
+    // Resolve the current name just as dispatch would, including any concurrent rename.
+    let installed = match Catalog::read(&config.data).and_then(|db| db.resolve_command(&info.id)) {
+        Ok(Some(installed)) => installed,
+        Ok(None) => return,
+        Err(err) => {
+            eprintln!("暂无法显示 {} 的示例命令：{err}", info.id);
+            return;
+        }
+    };
+    let Some(example) = &installed.info.capabilities.example else {
+        return;
+    };
+    let command = installed.info.command_name();
+    let prefix = match home {
+        Some(path) => format!("dm --home {}", shell_path(path)),
+        None => "dm".to_owned(),
+    };
+    println!("用法示例：{prefix} {command} {example}");
+}
+
+// Quote a displayed path for the supported Unix shells or for PowerShell on Windows.
+fn shell_path(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    #[cfg(unix)]
+    let quoted = path.replace('\'', "'\\''");
+    #[cfg(not(unix))]
+    let quoted = path.replace('\'', "''");
+    format!("'{quoted}'")
 }
 
 pub async fn remove(config: &Config, id: &str) -> Result<()> {

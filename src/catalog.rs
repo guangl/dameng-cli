@@ -26,6 +26,8 @@ pub struct PluginInfo {
 pub struct Capabilities {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub example: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub hooks: BTreeSet<Hook>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -60,6 +62,12 @@ impl PluginInfo {
         );
         if let Some(command) = &self.capabilities.command {
             validate_command(command)?;
+        }
+        if let Some(example) = &self.capabilities.example {
+            ensure!(
+                !example.trim().is_empty() && !example.chars().any(char::is_control),
+                "插件用法示例 example 需为非空单行参数文本"
+            );
         }
         for value in [&self.name, &self.description, &self.version] {
             ensure!(
