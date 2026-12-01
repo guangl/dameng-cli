@@ -61,14 +61,26 @@ fn install_binary_and_manage_lifecycle() {
             .arg("-o")
             .arg(&binary),
     );
-    assert!(call(dir, &["update", "log-levels"], true).contains("1.0 → 2.0"));
+    // The prior update indexed 1.0. A dry run uses that snapshot until update refreshes it.
+    assert!(call(dir, &["upgrade", "-n"], true).contains("已是最新版本 1.0"));
+    call(dir, &["update", "log-levels"], false);
+    assert!(call(dir, &["update"], true).contains("1.0 → 2.0"));
+    assert!(call(dir, &["upgrade", "-n", "log-levels", "instance"], true).contains("1.0 → 2.0"));
+    call(dir, &["upgrade", "log-levels", "missing-plugin"], false);
     assert!(call(dir, &["show", "log-levels"], true).contains("1.0"));
     assert!(call(dir, &["upgrade"], true).contains("已升级"));
     assert!(call(dir, &["list"], true).contains("log-levels\t自定义\t2.0"));
     fs::write(&binary, "invalid").unwrap();
     call(dir, &["install", path, "--replace"], false);
     fs::remove_file(&binary).unwrap();
-    call(dir, &["upgrade", "log-levels"], false);
+    // A fresh index survives process restarts even when the original file moves.
+    assert!(call(dir, &["upgrade", "-n"], true).contains("已是最新版本 2.0"));
+    let catalog_path = dir.join("catalog-v2.toml");
+    let mut catalog: toml::Table = fs::read_to_string(&catalog_path).unwrap().parse().unwrap();
+    catalog["custom"]["log-levels"]["index"]["checked_at"] = 0.into();
+    fs::write(catalog_path, toml::to_string(&catalog).unwrap()).unwrap();
+    call(dir, &["upgrade", "-n"], false);
+    call(dir, &["update"], false);
     assert!(call(dir, &["list"], true).contains("log-levels\t自定义\t2.0"));
     assert_eq!(fs::read_dir(dir.join("bin")).unwrap().count(), 1);
     call(dir, &["remove", "log-levels"], true);
@@ -163,7 +175,7 @@ fn github_upgrades_tracking_install_and_respects_pins() {
         "-qam",
         "second",
     ]);
-    assert!(checked(github().args(["update", "log-levels"])).contains("可升级"));
+    assert!(checked(github().arg("up")).contains("可升级"));
     assert!(!call(dir, &["show", "log-levels"], true).contains("日志新版"));
     assert!(checked(github().arg("upgrade")).contains("已升级"));
     assert!(call(dir, &["show", "log-levels"], true).contains("日志新版"));

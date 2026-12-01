@@ -46,10 +46,17 @@ enum Action {
         #[arg(long)]
         replace: bool,
     },
-    /// 检查一个或全部已安装插件的更新
-    Update { id: Option<String> },
-    /// 升级一个或全部已安装插件
-    Upgrade { id: Option<String> },
+    /// 刷新所有插件来源的版本索引
+    #[command(visible_alias = "up")]
+    Update,
+    /// 升级有更新的插件，可指定多个 ID
+    Upgrade {
+        #[arg(value_name = "ID")]
+        ids: Vec<String>,
+        /// 预览将要升级的插件
+        #[arg(short = 'n', long)]
+        dry_run: bool,
+    },
     /// 显示配置文件、插件目录和日志位置
     Config,
     /// 卸载自定义插件
@@ -92,8 +99,10 @@ fn execute(config: &Config, action: Action) -> Result<()> {
                 config.level
             );
         }
-        Action::Update { id } => updates::process(config, id.as_deref(), false)?,
-        Action::Upgrade { id } => updates::process(config, id.as_deref(), true)?,
+        Action::Update => updates::process(config, &[], updates::Operation::Update)?,
+        Action::Upgrade { ids, dry_run } => {
+            updates::process(config, &ids, updates::Operation::Upgrade { dry_run })?
+        }
         Action::Install {
             file,
             github,

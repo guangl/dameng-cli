@@ -149,6 +149,7 @@ impl Candidate {
             info,
             source,
             build,
+            index: previous.and_then(|_| store.custom.get(&id)?.index.clone()),
             executable: candidate.file_name().unwrap().to_str().unwrap().into(),
         };
         let old = store.custom.insert(id.clone(), installed);

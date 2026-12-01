@@ -52,12 +52,19 @@ pub struct GitBuild {
     pub bin: Option<String>,
 }
 
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct SourceIndex {
+    pub checked_at: u64,
+    pub latest: String,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Installed {
     pub info: PluginInfo,
     pub source: String,
     pub executable: String,
     pub build: Option<GitBuild>,
+    pub index: Option<SourceIndex>,
 }
 
 #[derive(Default, Serialize, Deserialize)]

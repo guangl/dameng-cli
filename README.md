@@ -20,7 +20,7 @@ cargo build --release --manifest-path examples/log-levels/Cargo.toml
 dm-cli install examples/log-levels/target/release/log-levels
 dm-cli list
 dm-cli show log-levels
-dm-cli update log-levels
+dm-cli update
 dm-cli upgrade log-levels
 dm-cli remove log-levels
 ```
@@ -29,7 +29,16 @@ dm-cli remove log-levels
 
 ## 检查和升级
 
-`dm-cli update` 检查全部已安装的自定义插件并报告结果。`dm-cli upgrade` 重新检查来源，并安装可用更新。两条命令都可在末尾加插件 ID，单独处理一个插件。
+命令用法参照 [Homebrew 手册](https://docs.brew.sh/Manpage)。
+
+```sh
+dm-cli update                  # 刷新所有已登记插件来源的索引
+dm-cli upgrade --dry-run       # 预览哪些插件可升级
+dm-cli upgrade                 # 升级全部有更新的插件
+dm-cli upgrade plugin1 plugin2 # 仅升级指定插件
+```
+
+`update`（别名 `up`）将可用版本或 Git 提交号写入插件目录的清单。已安装的程序在 `upgrade` 时替换。直接执行 `upgrade` 时，缺少索引或索引超过 24 小时的来源会自动刷新。固定提交会跳过。当前项目从本地 Cargo 工作区安装，管理器本体随本地构建更新。
 
 | 安装来源 | 更新依据 |
 | --- | --- |
