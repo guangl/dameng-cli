@@ -148,7 +148,20 @@ async fn fetch_asset(repo: &str, asset: &Asset, dest: &Path) -> Result<()> {
 }
 
 impl Release {
-    fn asset(&self, target: &str) -> Result<&Asset> {
+    fn asset<'t>(&self, requested: &'t str) -> Result<(&Asset, &'t str)> {
+        if let Some(asset) = self.exact_asset(requested)? {
+            return Ok((asset, requested));
+        }
+        const ARM64_MUSL: &str = "aarch64-unknown-linux-musl";
+        if requested == "aarch64-unknown-linux-gnu"
+            && let Some(asset) = self.exact_asset(ARM64_MUSL)?
+        {
+            return Ok((asset, ARM64_MUSL));
+        }
+        bail!("{} 没有 {requested} 的插件程序", self.tag_name)
+    }
+
+    fn exact_asset(&self, target: &str) -> Result<Option<&Asset>> {
         let suffix = format!("-{target}");
         let raw = format!(
             "{suffix}{}",
@@ -165,9 +178,7 @@ impl Release {
                 .iter()
                 .any(|suffix| a.name.ends_with(suffix.as_str()))
         });
-        let asset = candidates
-            .next()
-            .with_context(|| format!("{} 没有 {target} 的插件程序", self.tag_name))?;
+        let asset = candidates.next();
         ensure!(
             candidates.next().is_none(),
             "Release 有多个匹配 {target} 的程序"
@@ -182,7 +193,7 @@ impl Release {
     }
 
     pub async fn download(&self, repo: &str, target: &str, path: &Path) -> Result<()> {
-        let asset = self.asset(target)?;
+        let (asset, asset_target) = self.asset(target)?;
         let api_hash = asset
             .digest
             .as_deref()
@@ -224,14 +235,14 @@ impl Release {
                 .trim_end_matches(".tar.gz")
                 .trim_end_matches(".zip");
             let prefix = archive
-                .strip_suffix(&format!("-{target}"))
+                .strip_suffix(&format!("-{asset_target}"))
                 .context("无效的平台后缀")?;
             let bin = prefix
                 .strip_suffix(&format!("-{}", self.tag_name))
                 .unwrap_or(prefix);
             let binary = format!(
                 "{bin}{}",
-                if target.contains("windows") {
+                if asset_target.contains("windows") {
                     ".exe"
                 } else {
                     ""
