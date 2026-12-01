@@ -37,15 +37,25 @@ pub fn default_example(id: &str, source: &str) -> Option<&'static str> {
 }
 
 impl Featured {
-    fn install_command(&self) -> String {
-        format!("dm install --github {} --bin {}", self.repo, self.bin)
+    fn install_command(&self, prefix: &str) -> String {
+        format!("{prefix} install --github {} --bin {}", self.repo, self.bin)
     }
+}
+
+pub fn print_first_install(prefix: &str) {
+    let plugin = &FEATURED[0];
+    println!("还没有安装插件。安装达梦升级评审工具需要 Git 和 Cargo。");
+    println!("  {}", plugin.install_command(prefix));
 }
 
 pub fn print_getting_started() {
     eprintln!("还没有安装插件。可用 dm search 日志 按用途查找，或用 Git 和 Cargo 从源码安装：");
     for plugin in FEATURED {
-        eprintln!("  {}\n    {}", plugin.description, plugin.install_command());
+        eprintln!(
+            "  {}\n    {}",
+            plugin.description,
+            plugin.install_command("dm")
+        );
     }
 }
 
@@ -70,7 +80,7 @@ pub fn search(keywords: &[String]) {
                 "{}\t{}\t{}",
                 plugin.id,
                 plugin.description,
-                plugin.install_command()
+                plugin.install_command("dm")
             );
         }
     }

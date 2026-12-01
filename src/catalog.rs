@@ -89,7 +89,7 @@ fn valid_component(value: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_'))
 }
 
-fn is_builtin(name: &str) -> bool {
+pub fn is_builtin(name: &str) -> bool {
     use clap::CommandFactory;
     let mut cli = crate::cli::Cli::command();
     cli.build();
@@ -541,6 +541,29 @@ impl Catalog {
                 ids.join("、")
             ),
         }
+    }
+
+    /// Management selectors address an explicit ID even if its execution name collides.
+    pub fn select_installed(&self, selector: &str) -> Result<Installed> {
+        let plugin = if selector.starts_with('@') {
+            self.installed(selector)?
+        } else {
+            let matches: Vec<_> = self
+                .list()?
+                .into_iter()
+                .filter(|(info, _)| info.command_name() == selector)
+                .map(|(info, _)| info.id)
+                .collect();
+            match matches.as_slice() {
+                [] => None,
+                [id] => self.installed(id)?,
+                _ => anyhow::bail!(
+                    "命令名 {selector} 对应多个插件，请指定完整 ID：{}",
+                    matches.join("、")
+                ),
+            }
+        };
+        plugin.with_context(|| format!("找不到已安装的插件 {selector}"))
     }
 
     pub fn installed(&self, id: &str) -> Result<Option<Installed>> {

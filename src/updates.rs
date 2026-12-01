@@ -7,7 +7,7 @@ use duckdb::params;
 use futures_util::{StreamExt, stream};
 use semver::Version;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -265,14 +265,12 @@ pub async fn process(config: &Config, ids: Vec<String>, operation: Operation) ->
         if ids.is_empty() {
             db.all_installed()
         } else {
-            let mut selected = Vec::new();
-            for id in ids.iter().collect::<BTreeSet<_>>() {
-                selected.push(
-                    db.installed(id)?
-                        .with_context(|| format!("找不到插件 {id}"))?,
-                );
+            let mut selected = BTreeMap::new();
+            for selector in ids {
+                let plugin = db.select_installed(&selector)?;
+                selected.insert(plugin.info.id.clone(), plugin);
             }
-            Ok(selected)
+            Ok(selected.into_values().collect())
         }
     })
     .await?;

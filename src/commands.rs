@@ -4,6 +4,31 @@ use crate::config::Config;
 use crate::{blocking, discovery, dispatch, install, release, transfer, updates};
 use anyhow::{Context, Result, ensure};
 
+pub fn overview(config: &Config, home: Option<&std::path::Path>) -> Result<()> {
+    let items = Catalog::read(&config.data)?.list()?;
+    let prefix = install::command_prefix(home);
+    if items.is_empty() {
+        discovery::print_first_install(&prefix);
+        return Ok(());
+    }
+    let mut names = std::collections::BTreeMap::new();
+    for (info, _) in &items {
+        *names.entry(info.command_name()).or_insert(0) += 1;
+    }
+    for (info, _) in &items {
+        let name = info.command_name();
+        if names[name] > 1 || catalog::is_builtin(name) {
+            println!(
+                "{}\t{}（执行名 {name} 重名，可用 {prefix} rename 改名）",
+                info.id, info.description
+            );
+        } else {
+            println!("{prefix} {name}\t{}", info.description);
+        }
+    }
+    Ok(())
+}
+
 pub async fn execute(
     config: Config,
     action: Action,
@@ -162,8 +187,8 @@ pub async fn execute(
             install::print_example(&config, &info, home.as_deref());
         }
         Action::Rollback { id } => blocking(move || install::rollback(&config, &id)).await?,
-        Action::Remove { id } => {
-            install::remove(&config, &id).await?;
+        Action::Remove { selector } => {
+            let id = install::remove(&config, &selector).await?;
             log::info!("已移除 {id}");
             println!("已移除 {id}");
         }
@@ -186,12 +211,15 @@ pub async fn execute(
                 );
             }
         }
-        Action::Show { id, path: true, .. } => {
+        Action::Show {
+            selector,
+            path: true,
+            ..
+        } => {
             let path = blocking(move || {
                 let db = Catalog::read(&config.data)?;
-                let installed = db
-                    .installed(&id)?
-                    .with_context(|| format!("找不到已安装的插件 {id}"))?;
+                let installed = db.select_installed(&selector)?;
+                let id = &installed.info.id;
                 let path = config.plugins.join(installed.executable);
                 ensure!(
                     path.is_file(),
@@ -204,13 +232,11 @@ pub async fn execute(
             println!("{}", path.display());
         }
         Action::Show {
-            id,
+            selector,
             path: false,
             format,
         } => {
-            let plugin = Catalog::lookup(&config.data, &id)
-                .await?
-                .with_context(|| format!("找不到插件 {id}"))?;
+            let plugin = Catalog::read(&config.data)?.select_installed(&selector)?;
             let mut info = toml::Table::try_from(&plugin.info)?;
             if let Some(name) = plugin.info.local_command {
                 info.insert("local_command".into(), name.into());

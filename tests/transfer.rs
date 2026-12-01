@@ -142,7 +142,7 @@ fn install_hints_respect_plugin_source_and_metadata() {
     let call = |args: &[&str]| run(&home, dir, dir, args, true);
     script(&dir.join("sample"), &code);
     let local = call(&["--home", "home", "install", "sample", "--as", "log"]);
-    assert!(local.contains("dm --home 'home' show @guangl/sqllog2db"));
+    assert!(local.contains("dm --home 'home' show log"));
     assert!(!local.contains("--help"));
 
     mirror_releases(dir);
@@ -420,7 +420,7 @@ fn scoped_ids_isolate_same_name_plugins_and_reject_invalid_names() {
         vec!["upgrade", "demo"],
         vec!["remove", "demo"],
     ] {
-        assert!(call(&args, false).contains("@作者名/插件名"));
+        assert!(call(&args, false).contains("@alice/demo、@bob/demo"));
     }
     call(&["export", "--bundle", "pair"], true);
     let restored = dir.join("copy");
@@ -1359,5 +1359,5 @@ fi"#,
         "{error}"
     );
     assert!(call(&dest, &["scan", "--dameng-plugin-info"], true).contains("@local/other"));
-    assert!(call(&dest, &["show", "@test/scan"], false).contains("找不到插件"));
+    assert!(call(&dest, &["show", "@test/scan"], false).contains("找不到已安装的插件"));
 }

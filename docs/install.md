@@ -64,7 +64,7 @@ dm --version
 dm list
 ```
 
-第一次在终端运行 `dm` 或 `dm list`，会看到精选插件的用途和源码安装命令。用 `dm search 日志` 查找日志工具，或用 `dm search` 查看随管理器提供的全部精选插件。查询可以离线执行，源码安装需要网络、Git 和 Cargo。使用 `dm config` 可以查看配置、日志和 DuckDB 文件的位置。
+直接运行 `dm` 即可查看插件命令和用途。还没有安装插件时，会显示一条源码安装命令。用 `dm search 日志` 查找日志工具，或用 `dm search` 查看随管理器提供的全部精选插件。查询可以离线执行，源码安装需要网络、Git 和 Cargo。使用 `dm config` 可以查看配置、日志和 DuckDB 文件的位置。
 
 ## 从源码构建
 
@@ -76,7 +76,7 @@ cargo install --path . --locked --bin dm
 
 ## 升级管理器
 
-从 Release 安装时，将下载脚本中的版本改为新标签并再次执行。通过 Cargo 安装时，在新版源码目录重新运行安装命令。可用 `dm --version` 核对结果。已安装插件的升级使用 `dm update` 和 `dm upgrade`，详见[命令参考](commands.md)。
+从 Release 安装时，将下载脚本中的版本改为新标签并再次执行。通过 Cargo 安装时，在新版源码目录重新运行安装命令。可用 `dm --version` 核对结果。已安装插件用 `dm upgrade` 升级，或用 `dm upgrade -n` 先预览，详见[命令参考](commands.md)。
 
 ## 离线安装
 

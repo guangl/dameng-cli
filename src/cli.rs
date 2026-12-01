@@ -54,7 +54,8 @@ pub enum Action {
     },
     /// 查看插件元数据
     Show {
-        id: String,
+        /// 本机执行名或完整 ID
+        selector: String,
         /// 仅输出当前已安装自定义插件的可执行文件路径
         #[arg(long)]
         path: bool,
@@ -129,9 +130,9 @@ pub enum Action {
     /// 刷新所有插件来源的版本索引
     #[command(visible_alias = "up")]
     Update,
-    /// 升级有更新的插件，可指定多个 ID
+    /// 升级有更新的插件，可指定多个本机执行名或完整 ID
     Upgrade {
-        #[arg(value_name = "ID")]
+        #[arg(value_name = "SELECTOR")]
         ids: Vec<String>,
         /// 预览将要升级的插件
         #[arg(short = 'n', long)]
@@ -148,7 +149,10 @@ pub enum Action {
         path: Option<ConfigPath>,
     },
     /// 卸载自定义插件
-    Remove { id: String },
+    Remove {
+        /// 本机执行名或完整 ID
+        selector: String,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
