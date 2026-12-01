@@ -1090,6 +1090,20 @@ fn target_bundle_downloads_checked_assets_and_defers_metadata_until_restore() {
         ],
         true,
     );
+    // A musl plugin runs on ARM64 GNU, but a musl manager would reject the GNU manifest.
+    let gnu = "aarch64-unknown-linux-gnu";
+    if target != gnu {
+        let musl = "aarch64-unknown-linux-musl";
+        fs::write(dir.join("v1"), sample.to_string().replace(other, musl)).unwrap();
+        fs::write(
+            dir.join("manager"),
+            manager.to_string().replace(other, musl),
+        )
+        .unwrap();
+        assert!(export("wrong-manager", gnu, false).contains("--manager"));
+        assert!(!dir.join("wrong-manager").exists());
+        fs::write(dir.join("v1"), sample.to_string()).unwrap();
+    }
     fs::write(dir.join("11"), "bad").unwrap();
     assert!(export("bad", other, false).contains("SHA-256"));
     assert!(!dir.join("bad").exists());

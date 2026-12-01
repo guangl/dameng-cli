@@ -324,7 +324,7 @@ pub async fn release_bundle(
             manager_release.tag_name
         );
         manager_release
-            .download(repo, target, &output)
+            .download_manager(repo, target, &output)
             .await
             .context("下载目标平台管理器")?;
     }

@@ -202,6 +202,27 @@ impl Release {
 
     pub async fn download(&self, repo: &str, target: &str, path: &Path) -> Result<()> {
         let (asset, asset_target) = self.asset(target)?;
+        self.download_asset(repo, asset_target, asset, path).await
+    }
+
+    pub async fn download_manager(&self, repo: &str, target: &str, path: &Path) -> Result<()> {
+        // The manager compares its build target to the manifest during offline install.
+        let asset = self.exact_asset(target)?.with_context(|| {
+            format!(
+                "{} 缺少 {target} 管理器，可用 --manager 提供目标平台程序",
+                self.tag_name
+            )
+        })?;
+        self.download_asset(repo, target, asset, path).await
+    }
+
+    async fn download_asset(
+        &self,
+        repo: &str,
+        asset_target: &str,
+        asset: &Asset,
+        path: &Path,
+    ) -> Result<()> {
         let api_hash = asset
             .digest
             .as_deref()
