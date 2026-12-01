@@ -5,7 +5,6 @@ title: GitHub 仓库、验证与发布
 
 # GitHub 仓库、验证与发布
 
-[插件开发教程](index.md) · [命令参考](commands.md)
 
 本仓库发布管理器 `dm-cli`。插件可独立建仓，以自己的 Rust 包名、版本、业务命令和 GitHub Release 发布。下面以 `OWNER/log-levels` 表示插件仓库；执行命令前请换成实际仓库名。
 

@@ -7,14 +7,13 @@ title: 开发第一个 dm-cli 插件
 
 `dm-cli` 管理独立的 Rust 可执行文件。插件自己处理业务参数、读取配置并连接数据库。管理器通过一个离线参数 `--dameng-plugin-info` 读取插件身份。全新安装的插件列表为空，只有安装成功的程序才会出现在列表中。
 
-本教程编写一个统计达梦日志行数的插件，最后用 `dm-cli show dm-log-lines` 验证安装。[命令参考](commands.md) · [GitHub 发布指南](github.md) · [项目源码](https://github.com/guangl/dm-cli)
+本教程编写一个统计达梦日志行数的插件，最后用 `dm-cli show dm-log-lines` 验证安装。
 
 ## 1. 准备工具
 
-准备 Git、Rust 和 C++ 编译工具链。以下命令从 GitHub 安装管理器，构建时会编译内嵌的 DuckDB。已有 `dm-cli` 的开发者可以直接创建插件工程。
+安装 Rust 工具链并按[安装指南](install.md)准备好 `dm-cli`，然后创建插件工程。
 
 ```sh
-cargo install --git https://github.com/guangl/dm-cli --locked --bin dm-cli dm-cli
 dm-cli --version
 cargo new --bin dm-log-lines
 cd dm-log-lines

@@ -1,10 +1,13 @@
 # 达梦数据库 Rust 插件管理器
 
-`dm-cli` 管理独立编译的 Rust 插件程序，初始列表为空。运行 `cargo install --path . --locked` 安装管理器，安装后，在任意目录运行 `dm-cli` 即可查看插件列表。
+[文档首页](https://guangl.github.io/dm-cli/) · [版本发布](https://github.com/guangl/dm-cli/releases)
+
+`dm-cli` 管理独立编译的 Rust 插件程序，初始列表为空。从 [GitHub Releases](https://github.com/guangl/dm-cli/releases/latest) 下载管理器，或在本仓库运行 `cargo install --path . --locked`。安装后，在任意目录运行 `dm-cli` 即可查看插件列表。
 
 | 使用场景 | 文档 |
 | --- | --- |
-| 从零编写、验证和升级一个 Rust 插件 | [在线开发文档](https://guangl.github.io/dm-cli/) · [仓库内阅读](docs/index.md) |
+| 下载、校验和安装 dm-cli | [安装管理器](docs/install.md) |
+| 从零编写、验证和升级一个 Rust 插件 | [在线开发文档](https://guangl.github.io/dm-cli/guide.html) · [仓库内阅读](docs/guide.md) |
 | 查找命令、参数、默认行为和退出码 | [dm-cli 命令参考](docs/commands.md) |
 | 为独立 Rust 插件编写使用说明 | [log-levels 命令与参数示例](examples/log-levels/README.md) |
 | 建立 GitHub 仓库、验证 PR、发布二进制和升级 | [GitHub 仓库与发布流程](docs/github.md) |
@@ -45,7 +48,7 @@ dm-cli upgrade                 # 升级全部有更新的插件
 dm-cli upgrade plugin1 plugin2 # 仅升级指定插件
 ```
 
-`update`（别名 `up`）将可用版本或 Git 提交号写入插件目录的 DuckDB 数据库。已安装的程序在 `upgrade` 时替换。直接执行 `upgrade` 时，缺少索引或索引超过 24 小时的来源会自动刷新。固定提交会跳过。当前项目从本地 Cargo 工作区安装，管理器本体随本地构建更新。
+`update`（别名 `up`）将可用版本或 Git 提交号写入插件目录的 DuckDB 数据库。已安装的程序在 `upgrade` 时替换。直接执行 `upgrade` 时，缺少索引或索引超过 24 小时的来源会自动刷新。固定提交会跳过。管理器自身按[安装指南](docs/install.md)下载并替换新版，或用 Cargo 重新安装。
 
 | 安装来源 | 更新依据 |
 | --- | --- |

@@ -1,0 +1,43 @@
+---
+layout: default
+title: 达梦数据库插件管理器
+home: true
+---
+<section class="hero"><div class="frame hero-inner">
+  <div class="hero-copy">
+    <h1>达梦数据库<br><span>插件管理器</span></h1>
+    <p>用 dm-cli 安装、查询和升级独立的 Rust 插件。<br class="wide">支持 GitHub 源码和本地可执行文件。</p>
+    <div class="actions"><a class="primary" href="{{ '/install.html' | relative_url }}">安装 dm-cli <span aria-hidden="true">↓</span></a><a class="secondary" href="{{ '/guide.html' | relative_url }}">开发第一个插件 <span aria-hidden="true">→</span></a></div>
+  </div>
+  <div class="terminal" aria-label="dm-cli 命令示例">
+    <div class="terminal-bar"><span><i></i> dm-cli</span><span>~/plugins</span></div>
+    <div class="terminal-body">
+      <div class="screen" id="install-screen">
+        <p class="comment"># 从本地安装日志统计插件</p>
+        <p><b>$</b> dm-cli install ./log-levels</p>
+        <p class="result">已安装 log-levels</p>
+        <p><b>$</b> dm-cli show log-levels</p>
+        <p class="result">id = "log-levels"<br>version = "0.1.0"</p>
+      </div>
+      <div class="screen" id="upgrade-screen" hidden>
+        <p class="comment"># 刷新索引并预览可用更新</p>
+        <p><b>$</b> dm-cli update</p>
+        <p class="result">已刷新插件索引</p>
+        <p><b>$</b> dm-cli upgrade --dry-run</p>
+        <p class="result">log-levels&nbsp; 可升级 0.1.0 → 0.1.1</p>
+      </div>
+      <div class="prompt" aria-hidden="true">$ <i></i></div>
+    </div>
+    <div class="terminal-controls" aria-label="选择命令示例" hidden>
+      <button type="button" aria-pressed="true" aria-controls="install-screen">安装插件</button>
+      <button type="button" aria-pressed="false" aria-controls="upgrade-screen">预览升级</button>
+    </div>
+  </div>
+</div></section>
+<section class="frame manual" aria-labelledby="manual-title"><h2 id="manual-title">使用手册</h2>
+  <div class="entries">
+    <a href="{{ '/guide.html' | relative_url }}"><span class="symbol" aria-hidden="true">{ }</span><h3>插件开发</h3><p>从 Rust 入口到五个协议字段，编译并验证你的第一个插件。</p><span class="arrow" aria-hidden="true">↗</span></a>
+    <a href="{{ '/commands.html' | relative_url }}"><span class="symbol" aria-hidden="true">›_</span><h3>命令参考</h3><p>查找命令、参数和退出码，了解配置、日志与升级行为。</p><span class="arrow" aria-hidden="true">↗</span></a>
+    <a href="{{ '/github.html' | relative_url }}"><span class="symbol" aria-hidden="true">⑂</span><h3>GitHub 发布指南</h3><p>为独立插件配置 CI、打版本标签并发布带校验和的二进制。</p><span class="arrow" aria-hidden="true">↗</span></a>
+  </div>
+</section>

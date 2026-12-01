@@ -5,7 +5,6 @@ title: dm-cli 命令与参数
 
 # dm-cli 命令与参数
 
-[插件开发教程](index.md) · [GitHub 发布指南](github.md)
 
 `dm-cli [--home DIR] [命令]`。直接输入 `dm-cli` 等同于 `dm-cli list`。尖括号表示必填值，方括号表示可省略，示例中的 `OWNER/REPO` 和 `COMMIT` 需要换成具体仓库和提交。
 
