@@ -4,6 +4,7 @@ pub struct Featured {
     description: &'static str,
     keywords: &'static str,
     bin: &'static str,
+    example: &'static str,
 }
 
 pub const FEATURED: &[Featured] = &[
@@ -13,6 +14,7 @@ pub const FEATURED: &[Featured] = &[
         description: "比较达梦版本的默认参数，生成升级评审报告",
         keywords: "对比 差异 配置 compare upgrade defaults",
         bin: "upgrade-remind",
+        example: "--help",
     },
     Featured {
         id: "@guangl/sqllog2db",
@@ -20,8 +22,19 @@ pub const FEATURED: &[Featured] = &[
         description: "解析达梦 SQL 日志，导出 Parquet 或 CSV",
         keywords: "分析 归档 log export",
         bin: "sqllog2db",
+        example: "--help",
     },
 ];
+
+pub fn default_example(id: &str, source: &str) -> Option<&'static str> {
+    let repo = source.strip_prefix("https://github.com/")?;
+    let repo = repo.split_once('@').map_or(repo, |(repo, _)| repo);
+    let repo = repo.strip_suffix(".git").unwrap_or(repo);
+    FEATURED
+        .iter()
+        .find(|plugin| plugin.id == id && plugin.repo.eq_ignore_ascii_case(repo))
+        .map(|plugin| plugin.example)
+}
 
 impl Featured {
     fn install_command(&self) -> String {
@@ -63,5 +76,27 @@ pub fn search(keywords: &[String]) {
     }
     if !found {
         eprintln!("精选目录中没有匹配的插件。运行 dm search 查看全部条目。");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::default_example;
+
+    #[test]
+    fn known_examples_match_both_id_and_repository_including_pinned_sources() {
+        let source = "https://github.com/Guangl/dm-upgrade-remind.git@stable";
+        assert_eq!(
+            default_example("@guangl/upgrade-remind", source),
+            Some("--help")
+        );
+        assert_eq!(default_example("@other/upgrade-remind", source), None);
+        assert_eq!(
+            default_example(
+                "@guangl/upgrade-remind",
+                "https://github.com/other/dm-upgrade-remind"
+            ),
+            None
+        );
     }
 }

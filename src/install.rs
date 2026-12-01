@@ -336,27 +336,29 @@ pub fn rollback(config: &Config, id: &str) -> Result<()> {
 }
 
 pub fn print_example(config: &Config, info: &PluginInfo, home: Option<&Path>) {
-    if info.capabilities.example.is_none() {
-        return;
-    }
-    // Resolve the current name just as dispatch would, including any concurrent rename.
-    let installed = match Catalog::read(&config.data).and_then(|db| db.resolve_command(&info.id)) {
-        Ok(Some(installed)) => installed,
-        Ok(None) => return,
-        Err(err) => {
-            eprintln!("暂无法显示 {} 的示例命令：{err}", info.id);
-            return;
-        }
-    };
-    let Some(example) = &installed.info.capabilities.example else {
-        return;
-    };
-    let command = installed.info.command_name();
     let prefix = match home {
         Some(path) => format!("dm --home {}", shell_path(path)),
         None => "dm".to_owned(),
     };
-    println!("用法示例：{prefix} {command} {example}");
+    // Resolve the current name just as dispatch would, including any concurrent rename.
+    match Catalog::read(&config.data).and_then(|db| db.resolve_command(&info.id)) {
+        Ok(Some(installed)) => {
+            let example =
+                installed.info.capabilities.example.as_deref().or_else(|| {
+                    crate::discovery::default_example(&info.id, &installed.origin.source)
+                });
+            if let Some(example) = example {
+                println!(
+                    "用法示例：{prefix} {} {example}",
+                    installed.info.command_name()
+                );
+                return;
+            }
+        }
+        Ok(None) => return,
+        Err(err) => eprintln!("暂无法显示 {} 的示例命令：{err}", info.id),
+    }
+    println!("查看插件详情：{prefix} show {}", info.id);
 }
 
 // Quote a displayed path for the supported Unix shells or for PowerShell on Windows.

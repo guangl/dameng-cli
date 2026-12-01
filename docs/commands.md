@@ -54,7 +54,7 @@ Release 安装和下载优先匹配目标三元组。仅在 `aarch64-unknown-lin
 
 安装本地二进制需要可执行文件与本机系统和架构匹配；从 GitHub 构建还需要 Git、Cargo 和 Rust 工具链。管理器目录中的 `config.toml` 支持 `plugins_dir`、`data_dir`、`log.file`、`log.level`，兼容旧版的 `plugin_dir`。插件的更新比较规则、日志级别和配置样例见[项目说明](https://github.com/guangl/dm-cli/blob/main/README.md)。
 
-插件可通过元数据声明一条用法示例。安装或恢复成功后，示例使用本机实际执行名，包括通过 `--as` 指定或覆盖安装时保留的名称。
+插件可通过元数据声明一条用法示例。安装或恢复成功后，示例使用本机实际执行名，包括通过 `--as` 指定或覆盖安装时保留的名称。旧插件省略示例时，来自对应精选仓库的插件会提示已知用法，其他插件会提示通过 `dm show <ID>` 查看详情。
 
 ## 从安装到升级
 

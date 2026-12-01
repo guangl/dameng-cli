@@ -132,6 +132,45 @@ esac
 }
 
 #[test]
+fn install_hints_respect_plugin_source_and_metadata() {
+    use sha2::{Digest, Sha256};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let home = dir.join("home");
+    let id = "@guangl/sqllog2db";
+    let code = plugin(id, "1");
+    let call = |args: &[&str]| run(&home, dir, dir, args, true);
+    script(&dir.join("sample"), &code);
+    let local = call(&["--home", "home", "install", "sample", "--as", "log"]);
+    assert!(local.contains("dm --home 'home' show @guangl/sqllog2db"));
+    assert!(!local.contains("--help"));
+
+    mirror_releases(dir);
+    let curl = dir.join("curl");
+    let mirror = fs::read_to_string(&curl)
+        .unwrap()
+        .replace("test/sample", "guangl/dm-database-sqllog2db");
+    script(&curl, &mirror);
+    let publish = |code: &str| {
+        fs::write(dir.join("10"), code).unwrap();
+        let digest: String = Sha256::digest(code.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let metadata = serde_json::json!({"tag_name": "v1", "assets": [
+            {"name": format!("sample-{}", env!("DM_TARGET")), "id": 10, "digest": format!("sha256:{digest}")}
+        ]});
+        fs::write(dir.join("latest"), metadata.to_string()).unwrap();
+    };
+    publish(&code);
+    assert!(call(&["install", id, "--replace"]).contains("dm log --help"));
+    publish(&(code + "echo 'example = \"report --last 10\"'\n"));
+    let declared = call(&["install", id, "--replace"]);
+    assert!(declared.contains("dm log report --last 10"));
+    assert!(!declared.contains("--help"));
+}
+
+#[test]
 fn release_install_upgrade_restore_and_cross_download() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

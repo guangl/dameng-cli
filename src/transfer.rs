@@ -595,9 +595,7 @@ pub async fn restore(
         let mode = install::Publish::Restore(item.previous, item.legacy_id);
         let info = item.candidate.publish(config, item.origin, mode).await?;
         println!("已恢复 {}", info.id);
-        if info.capabilities.example.is_some() {
-            examples.push(info);
-        }
+        examples.push(info);
     }
     for info in examples {
         install::print_example(config, &info, home);
