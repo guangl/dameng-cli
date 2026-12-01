@@ -71,6 +71,8 @@ dm show log-levels
 
 ## 标签与 Release
 
+也可以在 GitHub 上用 squash 合并发布 PR，并把合并提交标题精确设为 `Release v<包版本>`。此时 main 工作流核对包版本，等待三个平台测试和安装验证通过，再为同一提交创建标签和 Release。普通合并仍只运行检查。
+
 1. 在发布 PR 中修改对应包的 `Cargo.toml` 版本并更新、提交 `Cargo.lock`。例如从 `0.1.0` 升到 `0.1.1` 时，可运行 `cargo check` 刷新锁文件，再运行上述带 `--locked` 的检查。插件的 `version` 建议取 `env!("CARGO_PKG_VERSION")`。
 2. PR 合并后，在待发布的提交上创建 `v<包版本>` 标签并推送。下例从远端 `main` 取发布提交，适用于该提交的包版本恰为 `0.1.1`。
 3. 标签触发同一工作流。三个平台均验证通过、标签与包版本相符后，发布任务创建 GitHub Release，附上三个原生程序和 `SHA256SUMS`。含预发布版本标识的标签会创建预发布 Release。PR 检查仅需仓库读取权限，发布任务通过 `GITHUB_TOKEN` 获取 `contents: write`。[GitHub Release 创建参数](https://cli.github.com/manual/gh_release_create)
