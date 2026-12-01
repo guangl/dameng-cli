@@ -28,6 +28,8 @@ title: dm 命令与参数
 | `dm remove <ID>` | 移除已安装的自定义插件及管理器保存的程序副本。 |
 | `dm help [命令]` | 查看总帮助或指定子命令的帮助，例如 `dm help install`。 |
 
+Release 安装和下载优先匹配目标三元组。仅在 `aarch64-unknown-linux-gnu` 缺包时，才会选择 `aarch64-unknown-linux-musl` 包；发布者应为该目标提供静态链接的 Linux ARM64 程序。候选包不唯一或校验失败时终止操作。SHA-256 始终针对实际选中的文件。
+
 ## 选项
 
 | 适用范围 | 参数 | 值、默认值和效果 |

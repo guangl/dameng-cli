@@ -100,6 +100,19 @@ fn offline_restore_checks_all_inputs_and_runs_without_network_tools() {
     assert!(call(&dst, &["list"], true).contains("aa\tfile\t1"));
 }
 
+fn archive_plugin(folder: &str, binary: &str, code: &str) -> Vec<u8> {
+    let writer = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let mut archive = tar::Builder::new(writer);
+    let mut header = tar::Header::new_gnu();
+    header.set_size(code.len() as u64);
+    header.set_mode(0o755);
+    header.set_cksum();
+    archive
+        .append_data(&mut header, format!("{folder}/{binary}"), code.as_bytes())
+        .unwrap();
+    archive.into_inner().unwrap().finish().unwrap()
+}
+
 fn mirror_releases(dir: &Path) {
     // Mirror only the public endpoints used by the manager. Other requests fail.
     script(
@@ -128,16 +141,7 @@ fn release_install_upgrade_restore_and_cross_download() {
         let base = format!("sample-v{v}-{target}");
         let asset = format!("{base}.tar.gz");
         let code = plugin("sample", &v.to_string());
-        let writer = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-        let mut archive = tar::Builder::new(writer);
-        let mut header = tar::Header::new_gnu();
-        header.set_size(code.len() as u64);
-        header.set_mode(0o755);
-        header.set_cksum();
-        archive
-            .append_data(&mut header, format!("{base}/sample"), code.as_bytes())
-            .unwrap();
-        let bytes = archive.into_inner().unwrap().finish().unwrap();
+        let bytes = archive_plugin(&base, "sample", &code);
         let id = v * 10;
         fs::write(dir.join(id.to_string()), &bytes).unwrap();
         let checksum = Command::new("shasum")
@@ -319,6 +323,100 @@ fn a_timed_out_probe_does_not_hide_healthy_updates() {
     assert!(err.contains("slow") && err.contains("超时"));
     assert!(String::from_utf8_lossy(&out.stdout).contains("healthy  可升级 1 → 2"));
     assert!(run(dir, dir, dir, &["show", "slow"], true).contains("version = \"1\""));
+}
+
+#[test]
+fn arm64_gnu_can_download_a_verified_musl_only_release() {
+    use sha2::{Digest, Sha256};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let home = dir.join("home");
+    let gnu = "aarch64-unknown-linux-gnu";
+    let musl = "aarch64-unknown-linux-musl";
+    let binary = "dm-upgrade-remind";
+    let folder = format!("{binary}-v0.1.1-{musl}");
+    let archive_name = format!("{folder}.tar.gz");
+    let code = plugin(binary, "0.1.1");
+    let archive = archive_plugin(&folder, binary, &code);
+    let hash = |bytes: &[u8]| -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+    let digest = hash(&archive);
+    fs::write(dir.join("10"), &archive).unwrap();
+    fs::write(dir.join("11"), format!("{digest}  {archive_name}\n")).unwrap();
+    let musl_asset = serde_json::json!({"id": 10, "name": archive_name});
+    let sums = serde_json::json!({"id": 11, "name": "SHA256SUMS"});
+    let publish = |assets| {
+        let release = serde_json::json!({"tag_name":"v0.1.1","assets":assets});
+        fs::write(dir.join("latest"), release.to_string()).unwrap();
+    };
+    // Serve only mirrored Release assets, so the test is independent of the network.
+    script(
+        &dir.join("curl"),
+        "#!/bin/sh\nfor url in \"$@\"; do :; done\nexec /bin/cat \"./${url##*/}\"\n",
+    );
+    let fetch = |target, path, ok| {
+        run(
+            &home,
+            dir,
+            dir,
+            &[
+                "download",
+                "--release",
+                "test/sample",
+                "--target",
+                target,
+                "--output",
+                path,
+            ],
+            ok,
+        )
+    };
+    publish(vec![musl_asset.clone(), sums.clone()]);
+    fetch(gnu, "output", true);
+    assert_eq!(fs::read_to_string(dir.join("output")).unwrap(), code);
+    if env!("DM_TARGET") == gnu {
+        run(
+            &home,
+            dir,
+            dir,
+            &["install", "--release", "test/sample"],
+            true,
+        );
+        assert!(run(&home, dir, dir, &["list"], true).contains(binary));
+    }
+    for target in ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"] {
+        assert!(fetch(target, "no-match", false).contains("没有"));
+    }
+    fs::write(dir.join("10"), b"damaged").unwrap();
+    assert!(fetch(gnu, "damaged", false).contains("SHA256SUMS"));
+    assert!(!dir.join("damaged").exists());
+
+    fs::write(dir.join("10"), &archive).unwrap();
+    let musl_asset =
+        serde_json::json!({"id": 10, "name": archive_name, "digest": format!("sha256:{digest}")});
+    let native = b"exact GNU binary";
+    fs::write(dir.join("12"), native).unwrap();
+    let gnu_asset = serde_json::json!({"id":12,"name":format!("{binary}-{gnu}"),
+        "digest":format!("sha256:{}", hash(native))});
+    publish(vec![musl_asset.clone(), gnu_asset.clone()]);
+    fetch(gnu, "exact", true);
+    assert_eq!(fs::read(dir.join("exact")).unwrap(), native);
+    fs::write(dir.join("12"), b"damaged").unwrap();
+    assert!(fetch(gnu, "bad-exact", false).contains("SHA-256"));
+    publish(vec![
+        gnu_asset.clone(),
+        musl_asset.clone(),
+        gnu_asset.clone(),
+    ]);
+    assert!(fetch(gnu, "ambiguous", false).contains("多个匹配"));
+    publish(vec![musl_asset.clone(), musl_asset]);
+    assert!(fetch(gnu, "ambiguous", false).contains("多个匹配"));
+    publish(vec![gnu_asset]);
+    assert!(fetch(musl, "reverse", false).contains("没有"));
 }
 
 #[test]
