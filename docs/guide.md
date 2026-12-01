@@ -1,20 +1,20 @@
 ---
 layout: default
-title: 开发第一个 dm-cli 插件
+title: 开发第一个 dm 插件
 ---
 
-# 开发第一个 dm-cli 插件
+# 开发第一个 dm 插件
 
-`dm-cli` 管理独立的 Rust 可执行文件。插件自己处理业务参数、读取配置并连接数据库。管理器通过一个离线参数 `--dameng-plugin-info` 读取插件身份。全新安装的插件列表为空，只有安装成功的程序才会出现在列表中。
+`dm` 管理独立的 Rust 可执行文件。插件自己处理业务参数、读取配置并连接数据库。管理器通过一个离线参数 `--dameng-plugin-info` 读取插件身份。全新安装的插件列表为空，只有安装成功的程序才会出现在列表中。
 
-本教程编写一个统计达梦日志行数的插件，最后用 `dm-cli show dm-log-lines` 验证安装。
+本教程编写一个统计达梦日志行数的插件，最后用 `dm show dm-log-lines` 验证安装。
 
 ## 1. 准备工具
 
-安装 Rust 工具链并按[安装指南](install.md)准备好 `dm-cli`，然后创建插件工程。
+安装 Rust 工具链并按[安装指南](install.md)准备好 `dm`，然后创建插件工程。
 
 ```sh
-dm-cli --version
+dm --version
 cargo new --bin dm-log-lines
 cd dm-log-lines
 ```
@@ -91,9 +91,9 @@ printf '数据库启动\n监听就绪\n' > sample.log
 
 ```sh
 plugin_home=$(mktemp -d)
-dm-cli --home "$plugin_home" install "$plugin"
-dm-cli --home "$plugin_home" list
-dm-cli --home "$plugin_home" show dm-log-lines
+dm --home "$plugin_home" install "$plugin"
+dm --home "$plugin_home" list
+dm --home "$plugin_home" show dm-log-lines
 ```
 
 列表中应只有 `dm-log-lines`，来源为 `file`。`show` 应显示上述五个字段和本地来源路径。缺少字段、元数据混入日志或程序退出码非零时，安装会失败。
@@ -104,17 +104,17 @@ dm-cli --home "$plugin_home" show dm-log-lines
 
 ```sh
 cargo build --release
-dm-cli --home "$plugin_home" update
-dm-cli --home "$plugin_home" upgrade --dry-run dm-log-lines
-dm-cli --home "$plugin_home" upgrade dm-log-lines
-dm-cli --home "$plugin_home" show dm-log-lines
-dm-cli --home "$plugin_home" remove dm-log-lines
+dm --home "$plugin_home" update
+dm --home "$plugin_home" upgrade --dry-run dm-log-lines
+dm --home "$plugin_home" upgrade dm-log-lines
+dm --home "$plugin_home" show dm-log-lines
+dm --home "$plugin_home" remove dm-log-lines
 ```
 
 预览应显示 `0.1.0 → 0.1.1`，实际升级后 `show` 应显示 `0.1.1`。卸载后再次执行 `list`，插件列表应为空。
 
 ## 5. 交付给其他人
 
-将 `Cargo.toml`、`Cargo.lock`、`src/` 和业务命令说明提交到独立的 GitHub 仓库。使用者可以运行 `dm-cli install --github OWNER/REPO` 从源码安装。需要分发二进制时，可通过 GitHub Release 提供按操作系统和架构构建的文件，下载者执行 `dm-cli install <文件路径>`。
+将 `Cargo.toml`、`Cargo.lock`、`src/` 和业务命令说明提交到独立的 GitHub 仓库。使用者可以运行 `dm install --github OWNER/REPO` 从源码安装。需要分发二进制时，可通过 GitHub Release 提供按操作系统和架构构建的文件，下载者执行 `dm install <文件路径>`。
 
 GitHub 默认分支安装按提交号检查更新，指定 `--rev` 的安装会固定提交。多包仓库用 `--package` 和 `--bin` 选出一个程序。详细步骤及可复用工作流见[GitHub 发布指南](github.md)。另有一个带完整业务参数说明的[日志统计插件示例](https://github.com/guangl/dm-cli/tree/main/examples/log-levels)。

@@ -1,9 +1,9 @@
 ---
 layout: default
-title: 安装 dm-cli
+title: 安装 dm
 ---
 
-# 安装 dm-cli
+# 安装 dm
 
 GitHub Release 提供内嵌 DuckDB 的管理器。先运行 `uname -sm` 确认系统和架构，然后在同一个终端中完成下载、校验和安装。
 
@@ -11,11 +11,11 @@ GitHub Release 提供内嵌 DuckDB 的管理器。先运行 `uname -sm` 确认�
 
 | `uname -sm` | 对应的 Release 文件 |
 | --- | --- |
-| `Darwin arm64` | `dm-cli-aarch64-apple-darwin` |
-| `Linux x86_64`（GNU/Linux） | `dm-cli-x86_64-unknown-linux-gnu` |
-| `Linux aarch64`（GNU/Linux） | `dm-cli-aarch64-unknown-linux-gnu` |
+| `Darwin arm64` | `dm-aarch64-apple-darwin` |
+| `Linux x86_64`（GNU/Linux） | `dm-x86_64-unknown-linux-gnu` |
+| `Linux aarch64`（GNU/Linux） | `dm-aarch64-unknown-linux-gnu` |
 
-在[最新 Release](https://github.com/guangl/dm-cli/releases/latest) 中可查看版本说明、实际发布的文件和 `SHA256SUMS`。安装 v0.1.1 时，Linux ARM64 用户请使用下方的源码构建命令。
+在[最新 Release](https://github.com/guangl/dm-cli/releases/latest) 中可查看版本说明、实际发布的文件和 `SHA256SUMS`。v0.2.0 起管理器程序名为 `dm`。用 `command -v dm` 确认路径，运行 `dm --version` 核对版本。
 
 ## 下载、校验并安装
 
@@ -24,18 +24,22 @@ GitHub Release 提供内嵌 DuckDB 的管理器。先运行 `uname -sm` 确认�
 ```sh
 (
   set -eu
-  version=v0.1.1
+  version=v0.2.0
   case "$(uname -sm)" in
-    "Darwin arm64") asset=dm-cli-aarch64-apple-darwin ;;
-    "Linux aarch64") asset=dm-cli-aarch64-unknown-linux-gnu ;;
-    "Linux x86_64") asset=dm-cli-x86_64-unknown-linux-gnu ;;
-    *) echo "请从源码构建此平台的 dm-cli" >&2; exit 1 ;;
+    "Darwin arm64") asset=dm-aarch64-apple-darwin ;;
+    "Linux aarch64") asset=dm-aarch64-unknown-linux-gnu ;;
+    "Linux x86_64") asset=dm-x86_64-unknown-linux-gnu ;;
+    *) echo "请从源码构建此平台的 dm" >&2; exit 1 ;;
   esac
   base="https://github.com/guangl/dm-cli/releases/download/$version"
   stage=$(mktemp -d)
   trap 'rm -rf "$stage"' EXIT
   cd "$stage"
   curl -fLsSO "$base/SHA256SUMS"
+  if ! awk -v name="$asset" '$2 == name { found=1 } END { exit !found }' SHA256SUMS; then
+    # 早期标签以项目名发布二进制。
+    asset="dm-cli-${asset#dm-}"
+  fi
   awk -v asset="$asset" '$2 == asset { print }' SHA256SUMS > selected.sha256
   if [ ! -s selected.sha256 ]; then
     echo "$version 未提供 ${asset}，请选用其他版本或从源码构建" >&2
@@ -47,29 +51,63 @@ GitHub Release 提供内嵌 DuckDB 的管理器。先运行 `uname -sm` 确认�
   else
     shasum -a 256 -c selected.sha256
   fi
-  mkdir -p "$HOME/.local/bin"
-  install -m 755 "$asset" "$HOME/.local/bin/dm-cli"
+  mkdir -p "$HOME/.cargo/bin"
+  install -m 755 "$asset" "$HOME/.cargo/bin/dm"
 )
 ```
 
 将安装目录加入当前终端的 PATH。若要长期生效，将第一行写入 shell 配置文件。
 
 ```sh
-export PATH="$HOME/.local/bin:$PATH"
-dm-cli --version
-dm-cli list
+export PATH="$HOME/.cargo/bin:$PATH"
+dm --version
+dm list
 ```
 
-全新安装只显示列表表头。使用 `dm-cli config` 可以查看配置、日志和 DuckDB 文件的位置。
+全新安装只显示列表表头。使用 `dm config` 可以查看配置、日志和 DuckDB 文件的位置。
 
 ## 从源码构建
 
-准备 Git、Rust 和 C++ 编译工具链。下面的命令按指定标签编译管理器，默认安装到 Cargo 的 bin 目录。
+准备 Git、Rust 和 C++ 编译工具链。在含有 dm 二进制目标的项目根目录执行以下命令，默认安装到 Cargo 的 bin 目录。
 
 ```sh
-cargo install --git https://github.com/guangl/dm-cli --tag v0.1.1 --locked --bin dm-cli dm-cli
+cargo install --path . --locked --bin dm
 ```
 
 ## 升级管理器
 
-从 Release 安装时，将下载脚本中的版本改为新标签并再次执行。通过 Cargo 安装时，用新标签重新运行安装命令。可用 `dm-cli --version` 核对结果。已安装插件的升级使用 `dm-cli update` 和 `dm-cli upgrade`，详见[命令参考](commands.md)。
+从 Release 安装时，将下载脚本中的版本改为新标签并再次执行。通过 Cargo 安装时，在新版源码目录重新运行安装命令。可用 `dm --version` 核对结果。已安装插件的升级使用 `dm update` 和 `dm upgrade`，详见[命令参考](commands.md)。
+
+## 离线安装
+
+**同平台整套迁移。** 在已装好插件的机器上用内嵌 DuckDB 的管理器生成离线目录。源机和目标机需要匹配 Rust 目标三元组，包括 CPU、操作系统和 Linux libc。离线包包含当前管理器和各插件程序。插件自己的数据库、业务配置和运行时依赖需要单独迁移。
+
+```sh
+dm export --bundle dm-kit
+```
+
+把整个 `dm-kit` 目录复制到目标机器。在该目录中校验文件，安装管理器并导入插件。默认情况下，目标机器可以从空目录开始，无需安装 Cargo、Git 或 curl。
+
+```sh
+cd dm-kit
+# macOS
+shasum -a 256 -c SHA256SUMS
+# Linux 可用 sha256sum -c SHA256SUMS
+mkdir -p "$HOME/.cargo/bin"
+install -m 755 ./dm "$HOME/.cargo/bin/dm"
+"$HOME/.cargo/bin/dm" install --offline .
+"$HOME/.cargo/bin/dm" list
+```
+
+每个插件在登记前校验摘要、ID 和版本，并复制到管理器目录。重复导入相同记录会跳过。已有同 ID 的其他安装需要显式添加 `--replace`。原来的 Git 和 Release 来源会保留，恢复联网后即可继续检查更新。本地来源仍指向导出时的原路径，若源文件已迁移可用 `install 新路径 --replace` 更新登记。
+
+**跨平台准备单个插件。** 例如，在联网的 Mac 上为 Linux x86_64 主机下载插件。目标主机需另备与其平台匹配的 dm 管理器。将输出文件带到目标主机后运行第二条命令。
+
+```sh
+dm download --release guangl/dm-upgrade-remind --target x86_64-unknown-linux-gnu --output dm-upgrade-remind-linux
+dm install ./dm-upgrade-remind-linux
+```
+
+`download` 校验发行文件并取出插件程序，不在下载机执行。单文件安装登记为本地来源。Release 资产名应以 `-<target>`、`-<target>.exe`、`-<target>.tar.gz` 或 `-<target>.zip` 结尾，每个平台需能唯一匹配。压缩包支持 `<程序>[-<标签>]-<target>` 的命名，在根目录或同名顶层目录中放置程序。读取 ZIP 需要下载机提供 `unzip`。支持 GitHub 资产的 SHA-256 digest 和发布者的 `SHA256SUMS`；两者都有时均须匹配。
+
+**仅迁移清单。** `dm export plugins.toml` 写出全部插件的来源和已安装版本。目标机器用 `dm restore plugins.toml` 重新获取。源码来源按记录的提交编译，Release 来源按原标签下载目标平台的程序，本地来源读取原路径。原路径无法访问时，把对应二进制按插件 ID 命名，使用 `dm restore plugins.toml --files-dir ./files`。每次导出需指定新的文件或目录。

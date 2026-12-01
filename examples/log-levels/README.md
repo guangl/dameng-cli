@@ -21,9 +21,9 @@ ERROR	1
 WARN	1
 ```
 
-成功返回 0。缺少文件参数、传入多余文件参数、打开或读取日志失败时，业务命令返回非零状态，诊断写入标准错误。插件使用者运行可执行文件处理日志；登记、查看版本、更新和卸载使用 `dm-cli`。
+成功返回 0。缺少文件参数、传入多余文件参数、打开或读取日志失败时，业务命令返回非零状态，诊断写入标准错误。插件使用者运行可执行文件处理日志；登记、查看版本、更新和卸载使用 `dm`。
 
 ```sh
-dm-cli install target/release/log-levels
-dm-cli show log-levels
+dm install target/release/log-levels
+dm show log-levels
 ```

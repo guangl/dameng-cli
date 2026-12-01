@@ -6,24 +6,24 @@ home: true
 <section class="hero"><div class="frame hero-inner">
   <div class="hero-copy">
     <h1>达梦数据库<br><span>插件管理器</span></h1>
-    <p>用 dm-cli 安装、查询和升级独立的 Rust 插件。<br class="wide">支持 GitHub 源码和本地可执行文件。</p>
-    <div class="actions"><a class="primary" href="{{ '/install.html' | relative_url }}">安装 dm-cli <span aria-hidden="true">↓</span></a><a class="secondary" href="{{ '/guide.html' | relative_url }}">开发第一个插件 <span aria-hidden="true">→</span></a></div>
+    <p>用 dm 安装、查询和升级独立的 Rust 插件。<br class="wide">支持 GitHub 源码、Release 和离线安装。</p>
+    <div class="actions"><a class="primary" href="{{ '/install.html' | relative_url }}">安装 dm <span aria-hidden="true">↓</span></a><a class="secondary" href="{{ '/guide.html' | relative_url }}">开发第一个插件 <span aria-hidden="true">→</span></a></div>
   </div>
-  <div class="terminal" aria-label="dm-cli 命令示例">
-    <div class="terminal-bar"><span><i></i> dm-cli</span><span>~/plugins</span></div>
+  <div class="terminal" aria-label="dm 命令示例">
+    <div class="terminal-bar"><span><i></i> dm</span><span>~/plugins</span></div>
     <div class="terminal-body">
       <div class="screen" id="install-screen">
         <p class="comment"># 从本地安装日志统计插件</p>
-        <p><b>$</b> dm-cli install ./log-levels</p>
+        <p><b>$</b> dm install ./log-levels</p>
         <p class="result">已安装 log-levels</p>
-        <p><b>$</b> dm-cli show log-levels</p>
+        <p><b>$</b> dm show log-levels</p>
         <p class="result">id = "log-levels"<br>version = "0.1.0"</p>
       </div>
       <div class="screen" id="upgrade-screen" hidden>
         <p class="comment"># 刷新索引并预览可用更新</p>
-        <p><b>$</b> dm-cli update</p>
+        <p><b>$</b> dm update</p>
         <p class="result">已刷新插件索引</p>
-        <p><b>$</b> dm-cli upgrade --dry-run</p>
+        <p><b>$</b> dm upgrade --dry-run</p>
         <p class="result">log-levels&nbsp; 可升级 0.1.0 → 0.1.1</p>
       </div>
       <div class="prompt" aria-hidden="true">$ <i></i></div>

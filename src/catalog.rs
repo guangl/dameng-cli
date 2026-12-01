@@ -23,16 +23,7 @@ impl PluginInfo {
             "不支持插件接口版本 {}",
             self.api_version
         );
-        ensure!(
-            self.id
-                .as_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_alphanumeric)
-                && self.id.bytes().all(|c| c.is_ascii_lowercase()
-                    || c.is_ascii_digit()
-                    || matches!(c, b'-' | b'_')),
-            "无效的插件 ID"
-        );
+        validate_id(&self.id)?;
         for value in [&self.name, &self.description, &self.version] {
             ensure!(
                 !value.trim().is_empty() && !value.chars().any(char::is_control),
@@ -43,7 +34,18 @@ impl PluginInfo {
     }
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+pub fn validate_id(id: &str) -> Result<()> {
+    ensure!(
+        id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+            && id
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_')),
+        "无效的插件 ID"
+    );
+    Ok(())
+}
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct GitBuild {
     pub revision: String,
     pub package: Option<String>,
@@ -56,20 +58,46 @@ pub struct SourceIndex {
     pub latest: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Source {
+    pub source: String,
+    pub build: Option<GitBuild>,
+    pub release_tag: Option<String>,
+}
+
+impl Source {
+    pub fn file(path: &Path) -> Result<Self> {
+        Ok(Self {
+            source: path.to_str().context("插件来源路径需要 UTF-8")?.into(),
+            build: None,
+            release_tag: None,
+        })
+    }
+    pub fn kind(&self) -> &'static str {
+        if self.release_tag.is_some() {
+            "release"
+        } else if self.source.starts_with("https://github.com/") {
+            "github"
+        } else {
+            "file"
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Installed {
     pub info: PluginInfo,
-    pub source: String,
+    #[serde(flatten)]
+    pub origin: Source,
     pub executable: String,
-    pub build: Option<GitBuild>,
     pub index: Option<SourceIndex>,
 }
 
-const SCHEMA_VERSION: u32 = 2;
+const SCHEMA_VERSION: u32 = 3;
 pub const DATABASE: &str = "plugins.duckdb";
 const INFO: &str = "id, api_version, name, description, version";
 const INSTALLED: &str = "id, api_version, name, description, version, source, executable,
-                         revision, package, bin, checked_at, latest";
+                         revision, package, bin, checked_at, latest, release_tag";
 
 pub struct Catalog {
     // Drop the database handle before releasing the cross-process lock.
@@ -105,9 +133,12 @@ fn installed_row(r: &Row<'_>) -> duckdb::Result<Installed> {
     };
     Ok(Installed {
         info: info_row(r)?,
-        source: r.get(5)?,
+        origin: Source {
+            source: r.get(5)?,
+            build,
+            release_tag: r.get(12)?,
+        },
         executable: r.get(6)?,
-        build,
         index,
     })
 }
@@ -129,24 +160,25 @@ impl Installed {
     pub fn write(&self, conn: &Connection) -> Result<()> {
         self.validate()?;
         let info = &self.info;
-        let build = self.build.as_ref();
+        let build = self.origin.build.as_ref();
         let index = self.index.as_ref();
-        let origin = if self.source.starts_with("https://github.com/") {
-            "github"
-        } else {
-            "file"
-        };
         conn.prepare_cached("INSERT OR REPLACE INTO plugins
-            (id,api_version,name,description,version,origin,source,executable,revision,package,bin,checked_at,latest)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(params![info.id,info.api_version,info.name,
-            info.description,info.version,origin,self.source,self.executable,
+            (id,api_version,name,description,version,origin,source,executable,revision,package,bin,checked_at,latest,release_tag)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(params![info.id,info.api_version,info.name,
+            info.description,info.version,self.origin.kind(),self.origin.source,self.executable,
             build.map(|b| &b.revision),build.and_then(|b| b.package.as_ref()),build.and_then(|b| b.bin.as_ref()),
-            index.map(|i| i.checked_at),index.map(|i| &i.latest)])?;
+            index.map(|i| i.checked_at),index.map(|i| &i.latest),&self.origin.release_tag])?;
         Ok(())
     }
 }
 
 impl Catalog {
+    pub async fn lookup(data: &Path, id: &str) -> Result<Option<Installed>> {
+        let data = data.to_owned();
+        let id = id.to_owned();
+        crate::blocking(move || Self::read(&data)?.installed(&id)).await
+    }
+
     fn connect(dir: &Path, read_only: bool) -> Result<Self> {
         fs::create_dir_all(dir)?;
         let lock = File::options()
@@ -206,26 +238,26 @@ impl Catalog {
         let mut db = Self::connect(dir, false)?;
         match db.schema_version()? {
             Some(SCHEMA_VERSION) => {}
-            Some(1) => db.initialize(dir, true)?,
+            Some(1 | 2) => db.initialize(dir, true)?,
             None => db.initialize(dir, false)?,
             Some(version) => anyhow::bail!("不支持插件数据库结构版本 {version}"),
         }
         Ok(db)
     }
 
-    fn initialize(&mut self, dir: &Path, migrate_v1: bool) -> Result<()> {
+    fn initialize(&mut self, dir: &Path, migrate_tables: bool) -> Result<()> {
         let tx = self.conn.transaction()?;
-        if migrate_v1 {
+        if migrate_tables {
             tx.execute_batch(
-                "ALTER TABLE plugins RENAME TO plugins_v1;
+                "ALTER TABLE plugins RENAME TO plugins_old;
                               DROP TABLE dm_catalog_meta;",
             )?;
         }
         tx.execute_batch(include_str!("catalog.sql"))?;
-        if migrate_v1 {
+        if migrate_tables {
             tx.execute_batch(
-                "INSERT INTO plugins BY NAME SELECT * FROM plugins_v1 WHERE origin <> 'builtin';
-                              DROP TABLE plugins_v1;",
+                "INSERT INTO plugins BY NAME SELECT * FROM plugins_old WHERE origin <> 'builtin';
+                              DROP TABLE plugins_old;",
             )?;
         } else {
             #[derive(Deserialize)]
@@ -257,17 +289,6 @@ impl Catalog {
             .prepare(&format!("SELECT {INFO},origin FROM plugins ORDER BY id"))?;
         Ok(q.query_map([], |r| Ok((info_row(r)?, r.get(5)?)))?
             .collect::<duckdb::Result<_>>()?)
-    }
-
-    pub fn show(&self, id: &str) -> Result<(PluginInfo, String)> {
-        self.conn
-            .query_row(
-                &format!("SELECT {INFO},source FROM plugins WHERE id=?"),
-                [id],
-                |r| Ok((info_row(r)?, r.get(5)?)),
-            )
-            .optional()?
-            .with_context(|| format!("找不到插件 {id}"))
     }
 
     pub fn installed(&self, id: &str) -> Result<Option<Installed>> {
