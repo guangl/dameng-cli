@@ -4,6 +4,31 @@ use crate::config::Config;
 use crate::{blocking, discovery, dispatch, install, release, transfer, updates};
 use anyhow::{Context, Result, ensure};
 
+pub fn overview(config: &Config, home: Option<&std::path::Path>) -> Result<()> {
+    let items = Catalog::read(&config.data)?.list()?;
+    let prefix = install::command_prefix(home);
+    if items.is_empty() {
+        discovery::print_first_install(&prefix);
+        return Ok(());
+    }
+    let mut names = std::collections::BTreeMap::new();
+    for (info, _) in &items {
+        *names.entry(info.command_name()).or_insert(0) += 1;
+    }
+    for (info, _) in &items {
+        let name = info.command_name();
+        if names[name] > 1 || catalog::is_builtin(name) {
+            println!(
+                "{}\t{}（执行名 {name} 重名，可用 {prefix} rename 改名）",
+                info.id, info.description
+            );
+        } else {
+            println!("{prefix} {name}\t{}", info.description);
+        }
+    }
+    Ok(())
+}
+
 pub async fn execute(
     config: Config,
     action: Action,
@@ -16,10 +41,13 @@ pub async fn execute(
             dispatch::run(&config, name, args, home.as_deref())?;
         }
         Action::Run { command, args } => dispatch::run(&config, &command, &args, home.as_deref())?,
-        Action::Rename { id, name, .. } => {
+        Action::Rename { selector, name, .. } => {
             let command = blocking(move || {
-                let _lock = crate::hooks::lock(&config.data, &id)?;
-                Catalog::open(&config.data)?.rename_command(&id, name.as_deref())
+                Catalog::open(&config.data)?.rename_command(
+                    &config.data,
+                    &selector,
+                    name.as_deref(),
+                )
             })
             .await?;
             println!("{command}");
@@ -84,6 +112,23 @@ pub async fn execute(
             target,
             output,
         } => {
+            let repo = if repo.starts_with('@') || !repo.contains('/') {
+                let db = Catalog::read(&config.data)?;
+                let installed = if repo.starts_with('@') {
+                    db.installed(&repo)?
+                } else {
+                    Some(db.select_installed(&repo)?)
+                };
+                match installed {
+                    Some(plugin) if plugin.origin.source.starts_with("https://github.com/") => {
+                        plugin.origin.source.split('@').next().unwrap().to_owned()
+                    }
+                    Some(plugin) => release::repo_for_id(&plugin.info.id)?.to_owned(),
+                    None => release::repo_for_id(&repo)?.to_owned(),
+                }
+            } else {
+                repo
+            };
             let tmp = tempfile::NamedTempFile::new_in(transfer::parent(&output))?;
             release::lookup(&repo, None)
                 .await?
@@ -148,7 +193,13 @@ pub async fn execute(
                     },
                 )
             } else {
-                let file = file.context("需要插件文件或 --github")?.canonicalize()?;
+                let input = file.context("需要插件文件或 --github")?;
+                let file = input.canonicalize().with_context(|| {
+                    format!(
+                        "无法打开本地文件 {}。按名称安装请使用 @作者/插件名",
+                        input.display()
+                    )
+                })?;
                 (
                     install::Candidate::prepare(&config.plugins, &file).await?,
                     Source::file(&file)?,
@@ -161,9 +212,11 @@ pub async fn execute(
             println!("已安装 {}", info.id);
             install::print_example(&config, &info, home.as_deref());
         }
-        Action::Rollback { id } => blocking(move || install::rollback(&config, &id)).await?,
-        Action::Remove { id } => {
-            install::remove(&config, &id).await?;
+        Action::Rollback { selector } => {
+            blocking(move || install::rollback(&config, &selector)).await?
+        }
+        Action::Remove { selector } => {
+            let id = install::remove(&config, &selector).await?;
             log::info!("已移除 {id}");
             println!("已移除 {id}");
         }
@@ -186,12 +239,15 @@ pub async fn execute(
                 );
             }
         }
-        Action::Show { id, path: true, .. } => {
+        Action::Show {
+            selector,
+            path: true,
+            ..
+        } => {
             let path = blocking(move || {
                 let db = Catalog::read(&config.data)?;
-                let installed = db
-                    .installed(&id)?
-                    .with_context(|| format!("找不到已安装的插件 {id}"))?;
+                let installed = db.select_installed(&selector)?;
+                let id = &installed.info.id;
                 let path = config.plugins.join(installed.executable);
                 ensure!(
                     path.is_file(),
@@ -204,13 +260,11 @@ pub async fn execute(
             println!("{}", path.display());
         }
         Action::Show {
-            id,
+            selector,
             path: false,
             format,
         } => {
-            let plugin = Catalog::lookup(&config.data, &id)
-                .await?
-                .with_context(|| format!("找不到插件 {id}"))?;
+            let plugin = Catalog::read(&config.data)?.select_installed(&selector)?;
             let mut info = toml::Table::try_from(&plugin.info)?;
             if let Some(name) = plugin.info.local_command {
                 info.insert("local_command".into(), name.into());

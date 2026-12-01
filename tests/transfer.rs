@@ -142,7 +142,7 @@ fn install_hints_respect_plugin_source_and_metadata() {
     let call = |args: &[&str]| run(&home, dir, dir, args, true);
     script(&dir.join("sample"), &code);
     let local = call(&["--home", "home", "install", "sample", "--as", "log"]);
-    assert!(local.contains("dm --home 'home' show @guangl/sqllog2db"));
+    assert!(local.contains("dm --home 'home' show log"));
     assert!(!local.contains("--help"));
 
     mirror_releases(dir);
@@ -235,7 +235,7 @@ fn release_install_upgrade_restore_and_cross_download() {
         &[
             "download",
             "--release",
-            "test/sample",
+            "sample",
             "--target",
             "foreign-target",
             "--output",
@@ -419,8 +419,10 @@ fn scoped_ids_isolate_same_name_plugins_and_reject_invalid_names() {
         vec!["show", "demo"],
         vec!["upgrade", "demo"],
         vec!["remove", "demo"],
+        vec!["rollback", "demo"],
+        vec!["rename", "demo", "new"],
     ] {
-        assert!(call(&args, false).contains("@作者名/插件名"));
+        assert!(call(&args, false).contains("@alice/demo、@bob/demo"));
     }
     call(&["export", "--bundle", "pair"], true);
     let restored = dir.join("copy");
@@ -1084,7 +1086,13 @@ fn target_bundle_downloads_checked_assets_and_defers_metadata_until_restore() {
     assert_eq!(call(&host, &["list"], true).lines().count(), 1);
     call(&host, &["install", "@test/sample", "--as", "report"], true);
     fs::remove_file(dir.join("latest")).unwrap(); // use the installed tag
-    export("linux", other, true);
+    call(
+        &host,
+        &[
+            "export", "--bundle", "linux", "--target", other, "--plugin", "report",
+        ],
+        true,
+    );
     assert_eq!(fs::read(dir.join("linux/dm")).unwrap(), b"foreign manager");
     assert_eq!(
         fs::read(dir.join("linux/plugins/@test/sample")).unwrap(),
@@ -1183,7 +1191,7 @@ fn rollback_restores_previous_program_and_source_once_and_preserves_local_name()
     assert!(v2.is_file());
     call(&["install", "--replace", "replacement"], true);
     assert_eq!(binaries(), 2);
-    call(&["rename", id, "usable"], true);
+    call(&["rename", "restore", "usable"], true);
     let v3 = active_path();
     let temporarily_missing = dir.join("saved");
     fs::rename(&v2, &temporarily_missing).unwrap();
@@ -1191,7 +1199,7 @@ fn rollback_restores_previous_program_and_source_once_and_preserves_local_name()
     assert_eq!(active_path(), v3);
     fs::rename(temporarily_missing, &v2).unwrap();
     fs::remove_file(dir.join("replacement")).unwrap();
-    assert!(call(&["rollback", id], true).contains("3 → 2"));
+    assert!(call(&["rollback", "usable"], true).contains("3 → 2"));
     assert_eq!(fs::read_to_string(active_path()).unwrap(), plugin(id, "2"));
     assert!(!v2.exists());
     assert!(!v3.exists());
@@ -1392,5 +1400,75 @@ fi"#,
         "{error}"
     );
     assert!(call(&dest, &["scan", "--dameng-plugin-info"], true).contains("@local/other"));
-    assert!(call(&dest, &["show", "@test/scan"], false).contains("找不到插件"));
+    assert!(call(&dest, &["show", "@test/scan"], false).contains("找不到已安装的插件"));
+}
+
+#[test]
+fn completion_uses_active_home_and_never_changes_the_catalog() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let home = dir.join("plugins home");
+    let other = dir.join("unused");
+    let complete = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_dm"))
+            .env("DM_COMPLETE", "zsh")
+            .env("DAMENG_CLI_HOME", &other)
+            .env("_CLAP_COMPLETE_INDEX", args.len().to_string())
+            .args(["--", "dm"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert!(complete(&["install", "@guangl/sq"]).contains("@guangl/sqllog2db"));
+    assert!(complete(&["remove", "sq"]).is_empty());
+    assert!(!other.exists());
+    script(&dir.join("candidate"), &plugin("@test/sql", "1"));
+    run(
+        &home,
+        dir,
+        dir,
+        &["install", "candidate", "--as", "sql-check"],
+        true,
+    );
+    let path = home.to_str().unwrap();
+    for args in [
+        vec!["--home", path, "sql"],
+        vec!["remove", "--home", path, "sql"],
+    ] {
+        assert!(complete(&args).contains("sql-check"));
+    }
+    run(&home, dir, dir, &["rename", "sql-check", "--reset"], true);
+    assert!(!complete(&["--home", path, "rollback", "sql"]).contains("sql-check"));
+    assert!(!other.exists());
+}
+
+#[test]
+fn preview_lists_updates_and_errors_but_groups_unaffected_plugins() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    for short in ["current", "ahead", "upgradeable", "missing"] {
+        script(&dir.join(short), &plugin(&format!("@test/{short}"), "2"));
+        run(dir, dir, dir, &["install", short], true);
+    }
+    script(&dir.join("ahead"), &plugin("@test/ahead", "1"));
+    script(&dir.join("upgradeable"), &plugin("@test/upgradeable", "3"));
+    fs::remove_file(dir.join("missing")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_dm"))
+        .env("DAMENG_CLI_HOME", dir)
+        .args(["upgrade", "-n"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let preview = String::from_utf8(out.stdout).unwrap();
+    assert!(preview.contains("@test/upgradeable  可升级 2 → 3"));
+    assert!(preview.contains("1 个已是最新，1 个高于来源版本"));
+    assert!(!preview.contains("@test/current"));
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("@test/missing")
+    );
+    assert!(run(dir, dir, dir, &["upgrade", "-n", "current"], true).contains("已是最新版本 2"));
 }

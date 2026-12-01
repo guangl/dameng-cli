@@ -396,12 +396,11 @@ pub async fn commit_batch(
     result
 }
 
-pub fn rollback(config: &Config, id: &str) -> Result<()> {
-    let _lock = hooks::lock(&config.data, id)?;
+pub fn rollback(config: &Config, selector: &str) -> Result<()> {
     let mut db = Catalog::open(&config.data)?;
-    let current = db
-        .installed(id)?
-        .with_context(|| format!("找不到插件 {id}"))?;
+    let current = db.select_installed(selector)?;
+    let id = &current.info.id;
+    let _lock = hooks::lock(&config.data, id)?;
     let tx = db.conn.transaction()?;
     let mut previous = crate::catalog::take_previous(&tx, id)?
         .with_context(|| format!("{id} 没有可回退的上一版程序"))?;
@@ -433,11 +432,15 @@ pub fn rollback(config: &Config, id: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn print_example(config: &Config, info: &PluginInfo, home: Option<&Path>) {
-    let prefix = match home {
+pub fn command_prefix(home: Option<&Path>) -> String {
+    match home {
         Some(path) => format!("dm --home {}", shell_path(path)),
         None => "dm".to_owned(),
-    };
+    }
+}
+
+pub fn print_example(config: &Config, info: &PluginInfo, home: Option<&Path>) {
+    let prefix = command_prefix(home);
     // Resolve the current name just as dispatch would, including any concurrent rename.
     match Catalog::read(&config.data).and_then(|db| db.resolve_command(&info.id)) {
         Ok(Some(installed)) => {
@@ -450,8 +453,13 @@ pub fn print_example(config: &Config, info: &PluginInfo, home: Option<&Path>) {
                     "用法示例：{prefix} {} {example}",
                     installed.info.command_name()
                 );
-                return;
+            } else {
+                println!(
+                    "查看插件详情：{prefix} show {}",
+                    installed.info.command_name()
+                );
             }
+            return;
         }
         Ok(None) => return,
         Err(err) => eprintln!("暂无法显示 {} 的示例命令：{err}", info.id),
@@ -469,11 +477,14 @@ fn shell_path(path: &Path) -> String {
     format!("'{quoted}'")
 }
 
-pub async fn remove(config: &Config, id: &str) -> Result<()> {
-    let _lock = hooks::lock(&config.data, id)?;
-    let old = Catalog::lookup(&config.data, id)
-        .await?
-        .with_context(|| format!("找不到插件 {id}"))?;
+pub async fn remove(config: &Config, selector: &str) -> Result<String> {
+    let id = Catalog::read(&config.data)?
+        .select_installed(selector)?
+        .info
+        .id;
+    let _lock = hooks::lock(&config.data, &id)?;
+    let old = Catalog::read(&config.data)?.select_installed(selector)?;
+    ensure!(old.info.id == id, "插件执行名已变更，请重试");
     let path = config.plugins.join(&old.executable);
     let data_id = old.data_id();
     hooks::run(config, &path, &old.info, Hook::PreRemove, None, data_id).await?;
@@ -485,7 +496,8 @@ pub async fn remove(config: &Config, id: &str) -> Result<()> {
     }
     let result = hooks::run(config, &path, &old.info, Hook::PostRemove, None, data_id).await;
     discard(path);
-    result.with_context(|| format!("{id} 已移除，后置钩子未完成"))
+    result.with_context(|| format!("{id} 已移除，后置钩子未完成"))?;
+    Ok(id)
 }
 
 fn discard(path: PathBuf) {

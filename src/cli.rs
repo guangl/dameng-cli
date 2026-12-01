@@ -1,9 +1,10 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use crate::release;
+use crate::{completion, release};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Parser, Subcommand, ValueEnum};
+use clap_complete::engine::{ArgValueCandidates, ArgValueCompleter, SubcommandCandidates};
 use log::LevelFilter;
 
 fn log_level_parser() -> impl TypedValueParser<Value = LevelFilter> {
@@ -14,6 +15,7 @@ fn log_level_parser() -> impl TypedValueParser<Value = LevelFilter> {
 #[derive(Parser)]
 #[command(
     name = "dm",
+    add = SubcommandCandidates::new(completion::runnable),
     version,
     about = "达梦数据库 Rust 插件管理器",
     after_help = "运行插件：dm <命令名> [参数...]。未声明 command 时使用 dm <插件名> [参数...]。执行名冲突时，请先用 dm rename <完整 ID> <新命令名> 改名。"
@@ -34,6 +36,7 @@ pub enum Action {
     /// 按插件命令名或完整 ID 运行，其余参数传给插件
     #[command(disable_help_flag = true)]
     Run {
+        #[arg(add = ArgValueCandidates::new(completion::runnable))]
         command: String,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
@@ -42,11 +45,12 @@ pub enum Action {
     Plugin(Vec<OsString>),
     /// 列出插件、版本和来源
     List,
-    /// 按用途或名称搜索随 dm 提供的精选插件，省略关键词显示全部
+    /// 按用途或名称搜索随 dm 提供的插件目录，省略关键词显示全部
     Search { keywords: Vec<String> },
     /// 设置插件在本机的执行命令名，或恢复插件声明的命令名
     Rename {
-        id: String,
+        #[arg(add = ArgValueCandidates::new(completion::installed))]
+        selector: String,
         #[arg(required_unless_present = "reset")]
         name: Option<String>,
         #[arg(long, conflicts_with = "name")]
@@ -54,7 +58,9 @@ pub enum Action {
     },
     /// 查看插件元数据
     Show {
-        id: String,
+        /// 本机执行名或完整 ID
+        #[arg(add = ArgValueCandidates::new(completion::installed))]
+        selector: String,
         /// 仅输出当前已安装自定义插件的可执行文件路径
         #[arg(long)]
         path: bool,
@@ -66,7 +72,7 @@ pub enum Action {
     #[command(group(clap::ArgGroup::new("input").required(true).args(["file","github","release","offline"])))]
     Install {
         /// 本地插件程序路径或 @作者名/插件名（GitHub Release）
-        #[arg(value_name = "FILE_OR_ID")]
+        #[arg(value_name = "FILE_OR_ID", add = ArgValueCompleter::new(completion::install))]
         file: Option<PathBuf>,
         /// GitHub 仓库 OWNER/REPO 或 HTTPS 地址
         #[arg(long)]
@@ -101,8 +107,8 @@ pub enum Action {
         /// 准备指定平台的 Release 离线包，默认包含全部已安装插件
         #[arg(long, requires = "bundle")]
         target: Option<String>,
-        /// 选择插件 ID，可重复指定；未安装的插件从最新 Release 获取
-        #[arg(long = "plugin", value_name = "ID", requires = "target")]
+        /// 选择已安装插件的短名或完整 ID，可重复指定；未安装的插件从最新 Release 获取
+        #[arg(long = "plugin", value_name = "SELECTOR", requires = "target", add = ArgValueCandidates::new(completion::installed))]
         plugins: Vec<String>,
         /// 使用自行提供的目标平台 dm 程序
         #[arg(long, value_name = "FILE", requires = "target")]
@@ -119,7 +125,8 @@ pub enum Action {
     },
     /// 下载并校验指定平台的 Release 插件，供离线安装
     Download {
-        #[arg(long)]
+        /// 仓库、完整插件 ID 或已安装插件的本机执行名
+        #[arg(long, add = ArgValueCandidates::new(completion::installed))]
         release: String,
         #[arg(long, default_value = release::TARGET)]
         target: String,
@@ -129,9 +136,9 @@ pub enum Action {
     /// 刷新所有插件来源的版本索引
     #[command(visible_alias = "up")]
     Update,
-    /// 升级有更新的插件，可指定多个 ID
+    /// 升级有更新的插件，可指定多个本机执行名或完整 ID
     Upgrade {
-        #[arg(value_name = "ID")]
+        #[arg(value_name = "SELECTOR", add = ArgValueCandidates::new(completion::installed))]
         ids: Vec<String>,
         /// 预览将要升级的插件
         #[arg(short = 'n', long)]
@@ -140,7 +147,10 @@ pub enum Action {
     /// 回退到上一次替换前的插件程序和来源
     ///
     /// 保留当前本地执行名。回退只切换程序，插件数据需要按插件说明恢复。
-    Rollback { id: String },
+    Rollback {
+        #[arg(add = ArgValueCandidates::new(completion::installed))]
+        selector: String,
+    },
     /// 显示配置文件、插件目录、数据目录和日志位置
     Config {
         /// 仅输出指定路径
@@ -148,7 +158,11 @@ pub enum Action {
         path: Option<ConfigPath>,
     },
     /// 卸载自定义插件
-    Remove { id: String },
+    Remove {
+        /// 本机执行名或完整 ID
+        #[arg(add = ArgValueCandidates::new(completion::installed))]
+        selector: String,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]

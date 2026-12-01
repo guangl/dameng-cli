@@ -1,6 +1,7 @@
 mod catalog;
 mod cli;
 mod commands;
+mod completion;
 mod config;
 mod discovery;
 mod dispatch;
@@ -15,7 +16,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use clap::{CommandFactory, FromArgMatches};
-use cli::{Action, Cli};
+use cli::Cli;
 use config::Config;
 
 async fn blocking<T: Send + 'static>(
@@ -28,6 +29,9 @@ async fn blocking<T: Send + 'static>(
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
+    clap_complete::CompleteEnv::with_factory(Cli::command)
+        .var("DM_COMPLETE")
+        .complete();
     let matches = Cli::command().get_matches();
     let name = matches.subcommand_name().unwrap_or("list");
     let cli = Cli::from_arg_matches(&matches)?;
@@ -38,7 +42,10 @@ async fn main() -> Result<()> {
     logging::init(&config.log_path, config.level)?;
     let start = Instant::now();
     log::debug!("{name} 开始");
-    let result = commands::execute(config, cli.command.unwrap_or(Action::List), cli.home).await;
+    let result = match cli.command {
+        Some(action) => commands::execute(config, action, cli.home).await,
+        None => commands::overview(&config, cli.home.as_deref()),
+    };
     let elapsed = start.elapsed().as_millis();
     match &result {
         Ok(()) => log::info!("{name} 成功 elapsed_ms={elapsed}"),

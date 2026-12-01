@@ -143,7 +143,7 @@ printf '数据库启动\n监听就绪\n' > sample.log
 plugin_home=$(mktemp -d)
 dm --home "$plugin_home" install "$plugin"
 dm --home "$plugin_home" list
-dm --home "$plugin_home" show @example/log-lines
+dm --home "$plugin_home" show log-lines
 ```
 
 列表中应只有 `@example/log-lines`，来源为 `file`。`show` 应显示上述五个字段和本地来源路径。缺少字段、元数据混入日志或程序退出码非零时，安装会失败。
@@ -154,11 +154,10 @@ dm --home "$plugin_home" show @example/log-lines
 
 ```sh
 cargo build --release
-dm --home "$plugin_home" update
-dm --home "$plugin_home" upgrade --dry-run @example/log-lines
-dm --home "$plugin_home" upgrade @example/log-lines
-dm --home "$plugin_home" show @example/log-lines
-dm --home "$plugin_home" remove @example/log-lines
+dm --home "$plugin_home" upgrade -n log-lines
+dm --home "$plugin_home" upgrade log-lines
+dm --home "$plugin_home" show log-lines
+dm --home "$plugin_home" remove log-lines
 ```
 
 预览应显示 `0.1.0 → 0.1.1`，实际升级后 `show` 应显示 `0.1.1`。卸载后再次执行 `list`，插件列表应为空。

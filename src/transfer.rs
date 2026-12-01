@@ -249,7 +249,8 @@ pub async fn release_bundle(
                 .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)),
         "无效的目标平台"
     );
-    let installed: BTreeMap<_, _> = Catalog::read(&config.data)?
+    let db = Catalog::read(&config.data)?;
+    let installed: BTreeMap<_, _> = db
         .all_installed()?
         .into_iter()
         .map(|p| (p.info.id.clone(), p))
@@ -257,8 +258,19 @@ pub async fn release_bundle(
     let selected = if ids.is_empty() {
         installed.keys().cloned().collect::<BTreeSet<_>>()
     } else {
-        ids.into_iter().collect()
+        let mut selected = BTreeSet::new();
+        for selector in ids {
+            let id = if selector.starts_with('@') {
+                crate::catalog::validate_id(&selector)?;
+                selector
+            } else {
+                db.select_installed(&selector)?.info.id
+            };
+            selected.insert(id);
+        }
+        selected
     };
+    drop(db);
     let stage = tempfile::tempdir_in(parent(destination))?;
     let dir = stage.path();
     fs::create_dir(dir.join("plugins"))?;

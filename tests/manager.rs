@@ -78,6 +78,12 @@ fn install_binary_and_manage_lifecycle() {
     assert!(call(dir, &["install", path, "--replace"], true).contains("dm logs --help"));
     call(dir, &["install", path], false);
     assert!(call(dir, &["list"], true).contains("@guangl/log-levels\tfile\t1.0"));
+    assert!(call(dir, &[], true).starts_with("dm logs\t"));
+    assert_eq!(
+        call(dir, &["show", "logs", "--path"], true),
+        call(dir, &["show", "@guangl/log-levels", "--path"], true)
+    );
+    assert!(call(dir, &["show", "logs", "--format", "json"], true).contains("@guangl/log-levels"));
     // Release download clients may save binaries without execute permission.
     #[cfg(unix)]
     {
@@ -93,7 +99,7 @@ fn install_binary_and_manage_lifecycle() {
             .arg(&binary),
     );
     // The prior update indexed 1.0. A dry run uses that snapshot until update refreshes it.
-    assert!(call(dir, &["upgrade", "-n"], true).contains("已是最新版本 1.0"));
+    assert!(call(dir, &["upgrade", "-n"], true).contains("1 个已是最新"));
     call(dir, &["update", "@guangl/log-levels"], false);
     assert!(call(dir, &["update"], true).contains("1.0 → 2.0"));
     assert!(call(dir, &["upgrade", "-n", "@guangl/log-levels"], true).contains("1.0 → 2.0"));
@@ -103,13 +109,15 @@ fn install_binary_and_manage_lifecycle() {
         false,
     );
     assert!(call(dir, &["show", "@guangl/log-levels"], true).contains("1.0"));
-    assert!(call(dir, &["upgrade"], true).contains("已升级"));
+    let upgraded = call(dir, &["upgrade", "logs", "@guangl/log-levels"], true);
+    assert_eq!(upgraded.lines().count(), 1);
+    assert!(upgraded.contains("已升级"));
     assert!(call(dir, &["list"], true).contains("@guangl/log-levels\tfile\t2.0"));
     fs::write(&binary, "invalid").unwrap();
     call(dir, &["install", path, "--replace"], false);
     fs::remove_file(&binary).unwrap();
     // A fresh index survives process restarts even when the original file moves.
-    assert!(call(dir, &["upgrade", "-n"], true).contains("已是最新版本 2.0"));
+    assert!(call(dir, &["upgrade", "-n"], true).contains("1 个已是最新"));
     duckdb::Connection::open(dir.join("plugins.duckdb"))
         .unwrap()
         .execute(
@@ -121,7 +129,7 @@ fn install_binary_and_manage_lifecycle() {
     call(dir, &["update"], false);
     assert!(call(dir, &["list"], true).contains("@guangl/log-levels\tfile\t2.0"));
     assert_eq!(fs::read_dir(dir.join("bin")).unwrap().count(), 2);
-    call(dir, &["remove", "@guangl/log-levels"], true);
+    call(dir, &["remove", "logs"], true);
     call(dir, &["show", "@guangl/log-levels"], false);
     assert!(
         call(dir, &["show", "@guangl/log-levels", "--path"], false).contains("找不到已安装的插件")
@@ -571,7 +579,7 @@ fn search_offline_leaves_installed_list_unchanged() {
     };
     let (all, _) = search(&[]);
     assert!(all.contains("@guangl/upgrade-remind"));
-    assert!(all.contains("@guangl/sqllog2db"));
+    assert!(all.contains("dm install @guangl/sqllog2db"));
     let (matched, _) = search(&["SqL", "日志"]);
     assert!(matched.contains("dm install --github guangl/dm-database-sqllog2db --bin sqllog2db"));
     assert!(!matched.contains("upgrade-remind"));
@@ -582,12 +590,14 @@ fn search_offline_leaves_installed_list_unchanged() {
     assert!(missing.is_empty());
     assert!(explanation.contains("dm search"));
     assert!(!dir.join("plugins.duckdb").exists());
-    for args in [vec![], vec!["list"]] {
-        let output = cli(dir).args(args).output().unwrap();
-        assert!(output.status.success());
-        assert_eq!(String::from_utf8(output.stdout).unwrap().lines().count(), 1);
-        assert!(output.stderr.is_empty());
-    }
+    assert!(call(dir, &[], true).contains("dm install @作者/插件名"));
+    let output = cli(dir).arg("list").output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        output.stdout,
+        "ID\t来源\t版本\t名称\t说明\t命令\n".as_bytes()
+    );
+    assert!(output.stderr.is_empty());
 }
 
 #[test]

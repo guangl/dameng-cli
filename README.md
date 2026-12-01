@@ -2,7 +2,7 @@
 
 [文档首页](https://guangl.github.io/dm-cli/) · [版本发布](https://github.com/guangl/dm-cli/releases)
 
-`dm` 管理独立编译的 Rust 插件程序，初始列表为空。从 [GitHub Releases](https://github.com/guangl/dm-cli/releases/latest) 下载管理器，或在本仓库运行 `cargo install --path . --locked`。安装后，在任意目录运行 `dm` 即可查看插件列表。
+`dm` 管理独立编译的 Rust 插件程序，初始列表为空。从 [GitHub Releases](https://github.com/guangl/dm-cli/releases/latest) 下载管理器，或在本仓库运行 `cargo install --path . --locked`。安装后，在任意目录运行 `dm` 即可查看每个插件的运行命令和用途。运行 `dm list` 可查看完整 ID、版本和来源。按名称安装使用 `@作者/插件名`。`show`、`upgrade`、`rollback`、`rename`、`remove` 都接受本机执行名，重名时用完整 ID 选择插件。
 
 | 使用场景 | 文档 |
 | --- | --- |
@@ -12,9 +12,19 @@
 | 为独立 Rust 插件编写使用说明 | [log-levels 命令与参数示例](examples/log-levels/README.md) |
 | 建立 GitHub 仓库、验证 PR、发布二进制和升级 | [GitHub 仓库与发布流程](docs/github.md) |
 
+## zsh 补全
+
+在 zsh 已运行 `compinit` 后加载补全。要在新终端中使用，可将这一行放进 `~/.zshrc` 的补全初始化之后。
+
+```zsh
+source <(DM_COMPLETE=zsh dm)
+```
+
+输入 `dm install ` 后按 Tab 可选目录中的完整插件 ID。输入 `dm `、`dm rollback ` 或 `dm rename ` 后按 Tab 可选本机执行名，包括自己设置的别名。
+
 ## 安装插件
 
-第一次使用可以运行 `dm search` 查看精选插件，或用 `dm search 日志`、`dm search 升级 参数` 按用途查找。搜索使用随管理器发布的本地目录，结果中列出源码安装命令。
+第一次使用可以运行 `dm search` 查看插件目录，或用 `dm search 日志`、`dm search 升级 参数` 按用途查找。搜索使用随管理器发布的本地目录，结果中列出完整 ID 的 Release 安装命令，以及需要 Git 和 Cargo 的源码安装方式。
 
 **从 GitHub 源码安装**需要 GitHub 仓库包含可由 Cargo 安装的 Rust 二进制 crate，以及本机 Rust 工具链。把下面的 `OWNER/REPO` 换成插件仓库，也支持完整的 GitHub HTTPS 地址。
 
@@ -31,10 +41,9 @@ dm install --github OWNER/REPO --rev COMMIT --package PACKAGE --bin BINARY
 cargo build --release --manifest-path examples/log-levels/Cargo.toml
 dm install examples/log-levels/target/release/log-levels
 dm list
-dm show @guangl/log-levels
-dm update
-dm upgrade @guangl/log-levels
-dm remove @guangl/log-levels
+dm show log-levels
+dm upgrade log-levels
+dm remove log-levels
 ```
 
 插件 ID 统一为 `@作者名/插件名`，由插件的 TOML 或 JSON 元数据声明。执行时用插件声明的命令，例如 `dm log-levels sample.log`。可选元数据字段 `command` 指定命令名，省略时取 ID 中斜杠后的部分。`dm list` 会列出命令名。多个插件使用同一个执行名时，每次调用都会列出冲突的完整 ID 并退出。例如两个插件都叫 `scan`，可以运行 `dm rename @bob/scanner scan-b`，再分别用 `dm scan` 和 `dm scan-b` 执行。安装时也可直接指定 `dm install @bob/scanner --as scan-b`。`--github` 和 `--release` 的参数仍是 GitHub 仓库地址。
@@ -73,13 +82,12 @@ dm export --bundle linux-kit --target x86_64-unknown-linux-gnu --plugin @example
 命令用法参照 [Homebrew 手册](https://docs.brew.sh/Manpage)。
 
 ```sh
-dm update                  # 刷新所有已登记插件来源的索引
-dm upgrade --dry-run       # 预览哪些插件可升级
+dm upgrade -n              # 预览哪些插件可升级
 dm upgrade                 # 升级全部有更新的插件
-dm upgrade @alice/tool @bob/tool # 仅升级指定插件
+dm upgrade log-levels      # 仅升级指定插件
 ```
 
-`update`（别名 `up`）将可用版本或 Git 提交号写入插件目录的 DuckDB 数据库。已安装的程序在 `upgrade` 时替换。直接执行 `upgrade` 时，缺少索引或索引超过 24 小时的来源会自动刷新。来源检查最多 8 个并发，等待远端响应期间释放目录锁。固定提交会跳过。管理器自身按[安装指南](docs/install.md)下载并替换新版，或用 Cargo 重新安装。
+需要立即刷新所有来源时，运行 `dm update`。`update`（别名 `up`）将可用版本或 Git 提交号写入插件目录的 DuckDB 数据库。已安装的程序在 `upgrade` 时替换。直接执行 `upgrade` 时，缺少索引或索引已满 24 小时的来源会自动刷新。来源检查最多 8 个并发，等待远端响应期间释放目录锁。固定提交会跳过。管理器自身按[安装指南](docs/install.md)下载并替换新版，或用 Cargo 重新安装。
 
 | 安装来源 | 更新依据 |
 | --- | --- |

@@ -1,0 +1,72 @@
+use crate::catalog::{Catalog, is_builtin};
+use crate::config::Config;
+use crate::discovery::DIRECTORY;
+use anyhow::Result;
+use clap_complete::engine::{CompletionCandidate, PathCompleter, ValueCompleter};
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::path::PathBuf;
+
+// CompleteEnv passes the editable command line after its own "--".
+fn completion_home() -> Option<PathBuf> {
+    let mut words = std::env::args_os().skip_while(|word| word != "--").skip(2);
+    let mut home = None;
+    while let Some(word) = words.next() {
+        if word == "--" {
+            break;
+        } else if word == "--home" {
+            home = words.next().map(PathBuf::from);
+        } else if let Some(value) = word.to_str().and_then(|s| s.strip_prefix("--home=")) {
+            home = Some(PathBuf::from(value));
+        }
+    }
+    home
+}
+
+fn plugin_candidates(for_execution: bool) -> Result<Vec<CompletionCandidate>> {
+    let config = Config::for_completion(completion_home())?;
+    let plugins = Catalog::for_completion(&config.data)?.list()?;
+    let mut by_name = BTreeMap::new();
+    for (info, _) in plugins {
+        by_name
+            .entry(info.command_name().to_owned())
+            .or_insert_with(Vec::new)
+            .push(info);
+    }
+    let mut candidates = Vec::new();
+    for (name, plugins) in by_name {
+        if for_execution && (plugins.len() > 1 || is_builtin(&name)) {
+            continue;
+        }
+        if let [plugin] = plugins.as_slice() {
+            candidates
+                .push(CompletionCandidate::new(name).help(Some(plugin.description.clone().into())));
+        } else {
+            candidates.extend(
+                plugins
+                    .into_iter()
+                    .map(|p| CompletionCandidate::new(p.id).help(Some(p.description.into()))),
+            );
+        }
+    }
+    Ok(candidates)
+}
+
+pub fn runnable() -> Vec<CompletionCandidate> {
+    plugin_candidates(true).unwrap_or_default()
+}
+
+pub fn installed() -> Vec<CompletionCandidate> {
+    plugin_candidates(false).unwrap_or_default()
+}
+
+pub fn install(current: &OsStr) -> Vec<CompletionCandidate> {
+    if !current.is_empty() && !current.to_string_lossy().starts_with('@') {
+        return PathCompleter::any().complete(current);
+    }
+    DIRECTORY
+        .iter()
+        .filter(|entry| entry.id.starts_with(current.to_string_lossy().as_ref()))
+        .map(|entry| CompletionCandidate::new(entry.id))
+        .collect()
+}

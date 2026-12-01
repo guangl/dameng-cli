@@ -32,9 +32,8 @@ target/release/log-levels --dameng-plugin-info
 
 plugin_test_dir=$(mktemp -d)
 dm --home "$plugin_test_dir" install target/release/log-levels
-dm --home "$plugin_test_dir" show @guangl/log-levels
-dm --home "$plugin_test_dir" update
-dm --home "$plugin_test_dir" upgrade --dry-run @guangl/log-levels
+dm --home "$plugin_test_dir" show log-levels
+dm --home "$plugin_test_dir" upgrade -n log-levels
 ```
 
 ## 首次发布源码与日常改动
@@ -107,6 +106,6 @@ gh release view v0.1.1
 )
 ```
 
-下一版 Release 下载后，把已校验的新文件放回同一来源路径，然后执行 `dm update` 与 `dm upgrade @guangl/log-levels`。使用 GitHub 源码安装的用户可直接运行这两个命令，默认分支上的新提交即可触发升级。显式固定提交的用户用 `install --github OWNER/log-levels --rev COMMIT --replace` 切换版本。
+下一版 Release 下载后，把已校验的新文件放回同一来源路径，然后执行 `dm upgrade log-levels`。GitHub 默认分支安装也用同一命令升级。若刚发布的版本尚未进入本机索引，可先运行 `dm update` 强制刷新。显式固定提交的用户用 `install --github OWNER/log-levels --rev COMMIT --replace` 切换版本。
 
 若下载的是管理器自身，可在同样的校验步骤后，将选定资产安装为 PATH 中的 `dm`，例如 `install -m 755 "$asset" "$HOME/.local/bin/dm"`（需先创建该目录并加入 PATH），再运行 `dm --version`。
