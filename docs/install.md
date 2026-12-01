@@ -13,12 +13,13 @@ GitHub Release 提供内嵌 DuckDB 的管理器。先运行 `uname -sm` 确认�
 | --- | --- |
 | `Darwin arm64` | `dm-cli-aarch64-apple-darwin` |
 | `Linux x86_64`（GNU/Linux） | `dm-cli-x86_64-unknown-linux-gnu` |
+| `Linux aarch64`（GNU/Linux） | `dm-cli-aarch64-unknown-linux-gnu` |
 
-在[最新 Release](https://github.com/guangl/dm-cli/releases/latest) 中可查看版本说明、两个平台的文件和 `SHA256SUMS`。其他平台可尝试下方的源码构建方式。
+在[最新 Release](https://github.com/guangl/dm-cli/releases/latest) 中可查看版本说明、实际发布的文件和 `SHA256SUMS`。安装 v0.1.1 时，Linux ARM64 用户请使用下方的源码构建命令。
 
 ## 下载、校验并安装
 
-在下方脚本中填写要安装的版本，或使用下方示例版本 `v0.1.1`。脚本为当前平台选择文件，通过 SHA-256 校验后将其安装到用户目录。
+在下方脚本中填写包含所需文件的 Release 标签。脚本为当前平台选择文件，通过 SHA-256 校验后将其安装到用户目录。
 
 ```sh
 (
@@ -26,6 +27,7 @@ GitHub Release 提供内嵌 DuckDB 的管理器。先运行 `uname -sm` 确认�
   version=v0.1.1
   case "$(uname -sm)" in
     "Darwin arm64") asset=dm-cli-aarch64-apple-darwin ;;
+    "Linux aarch64") asset=dm-cli-aarch64-unknown-linux-gnu ;;
     "Linux x86_64") asset=dm-cli-x86_64-unknown-linux-gnu ;;
     *) echo "请从源码构建此平台的 dm-cli" >&2; exit 1 ;;
   esac
@@ -33,10 +35,13 @@ GitHub Release 提供内嵌 DuckDB 的管理器。先运行 `uname -sm` 确认�
   stage=$(mktemp -d)
   trap 'rm -rf "$stage"' EXIT
   cd "$stage"
-  curl -fLsSO "$base/$asset"
   curl -fLsSO "$base/SHA256SUMS"
   awk -v asset="$asset" '$2 == asset { print }' SHA256SUMS > selected.sha256
-  test -s selected.sha256
+  if [ ! -s selected.sha256 ]; then
+    echo "$version 未提供 ${asset}，请选用其他版本或从源码构建" >&2
+    exit 1
+  fi
+  curl -fLsSO "$base/$asset"
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum -c selected.sha256
   else
