@@ -1,48 +1,61 @@
-# 达梦数据库插件管理器
+# 达梦数据库 Rust 插件管理器
 
-`dameng_cli` 在本地管理一组可复用的达梦 SQL 脚本。直接运行即可查看插件 ID、来源、启用状态和用途。
+`dameng_cli` 管理内置 Rust 插件与独立编译的 Rust 插件程序。运行 `cargo install --path . --locked` 安装管理器，也可以用 `cargo run -- list` 直接查看插件列表。
+
+## 安装插件
+
+**从 GitHub 源码安装**需要 GitHub 仓库包含可由 Cargo 安装的 Rust 二进制 crate，以及本机 Rust 工具链。把下面的 `OWNER/REPO` 换成插件仓库，也支持完整的 GitHub HTTPS 地址。
 
 ```sh
-cargo run -- list
-cargo run -- sql instance
+dameng_cli install --github OWNER/REPO
+dameng_cli install --github OWNER/REPO --rev COMMIT --package PACKAGE --bin BINARY
 ```
 
-| 内置插件 | 用途 |
+管理器调用 `cargo install --git` 编译，读取生成程序的插件信息，再将程序保存到插件目录。`--rev` 可固定提交。有多个包或程序目标时，用 `--package` 和 `--bin` 选择。
+
+**从可执行文件安装**只需提供本平台的插件程序。管理器复制程序，安装后可以移动原始文件。以下示例从仓库根目录运行，可验证完整流程。
+
+```sh
+cargo build --release --manifest-path examples/log-levels/Cargo.toml
+dameng_cli install examples/log-levels/target/release/log-levels
+dameng_cli list
+dameng_cli show log-levels
+dameng_cli run log-levels -- /path/to/dm.log
+dameng_cli disable log-levels
+dameng_cli enable log-levels
+dameng_cli remove log-levels
+```
+
+两种安装方式都可加 `--replace` 替换同一 ID 的已有程序，保留启停状态。编译或元数据校验失败时原版本仍可使用。安装期间会执行仓库的 Cargo 构建代码和插件的元数据命令，请选择信任的来源。
+
+## 编写 Rust 插件
+
+[日志统计示例](examples/log-levels/src/main.rs) 是一个可独立编译的 Rust 程序，演示了不连接数据库的运维功能。自定义插件实现以下两个入口。
+
+| 调用 | 插件行为 |
 | --- | --- |
-| `instance` | 查看实例版本、启动时间和运行状态 |
-| `sessions` | 按会话状态统计连接数 |
-| `tablespaces` | 列出表空间、状态和数据文件数 |
-| `user-tables` | 查看当前用户的表 |
-
-## 安装自定义插件
-
-将下面的内容保存为 `my-tables.toml`。也可以用 `cargo run -- show sessions > my-sessions.toml` 导出内置定义，更换 ID 并编辑查询。
+| `程序 --dameng-plugin-info` | 将下面格式的 UTF-8 TOML 写入标准输出并成功退出。此入口应能离线运行。 |
+| `程序 [参数...]` | 在 Rust 的 `main` 中执行功能。管理器逐项转发 `run ID --` 后的参数，并继承当前目录、环境和标准输入输出。 |
 
 ```toml
-id = "my-tables"
-name = "业务表统计"
-description = "统计当前用户下以 APP_ 开头的表"
-sql = """
-SELECT COUNT(*) AS TABLE_COUNT
-FROM USER_TABLES
-WHERE SUBSTR(TABLE_NAME, 1, 4) = 'APP_';
-"""
+api_version = 1
+id = "log-levels"
+name = "日志级别统计"
+description = "按行统计含 ERROR 或 WARN 级别标记的日志"
+version = "0.1.0"
 ```
 
-```sh
-cargo run -- install my-tables.toml
-cargo run -- sql my-tables
-cargo run -- disable my-tables
-cargo run -- install --replace my-tables.toml
-cargo run -- enable my-tables
-cargo run -- run my-tables --login REPORT@dmsvc
-cargo run -- remove my-tables
-```
+ID 以小写字母或数字开头，可包含连字符和下划线。同一插件发布新版本时保留 ID。需要访问 DM8 的插件可以自行引入 Rust 数据库驱动。
 
-首次安装即启用。修改 TOML 后用 `install --replace` 更新同一 ID，原启停状态会保留。停用后仍可用 `show` 查看定义。`remove` 适用于自定义插件，内置插件可用 `disable` 停用。
+## 内置数据库插件
 
-`sql` 将脚本输出到标准输出。`run` 调用 PATH 中的达梦客户端 `disql`，使用指定账号权限执行脚本，由客户端提示输入密码。插件正文采用 DIsql 脚本语法，SQL 语句需带结束符。脚本在临时目录中执行，引用其他文件时请使用绝对路径。安装前可直接查看 TOML 中的完整脚本。
+| ID | 功能 |
+| --- | --- |
+| `instance` | 实例版本、启动时间和运行状态 |
+| `sessions` | 按会话状态统计连接数 |
+| `tablespaces` | 表空间名称、状态和文件数 |
+| `user-tables` | 当前用户的表名 |
 
-管理数据默认保存在 `~/.config/dameng_cli`。设置了 `XDG_CONFIG_HOME` 时使用其下的 `dameng_cli` 目录，可用 `DAMENG_CLI_HOME` 或优先级更高的 `--home <目录>` 覆盖。
+内置插件通过 dm-pure 驱动连接 DM8。设置 `DM_USER`、`DM_PASSWORD` 后运行 `dameng_cli run sessions`，可通过 `DM_HOST` 和 `DM_PORT` 覆盖默认目标 `127.0.0.1:5236`。查询账号需要相应视图的读取权限。`dameng_cli sql sessions` 可离线查看查询语句。[dm-pure 驱动](https://docs.rs/dm-pure/) · [达梦动态视图](https://eco.dameng.com/document/dm/zh-cn/pm/dynamic-management.html)
 
-动态视图字段和客户端脚本用法可查阅达梦手册。[动态管理和性能视图](https://eco.dameng.com/document/dm/zh-cn/pm/dynamic-management.html) · [DIsql 入门](https://eco.dameng.com/document/dm/zh-cn/pm/getting-started-disql.html)
+管理目录默认为 `~/.config/dameng_cli`，支持 `XDG_CONFIG_HOME`。可以用 `DAMENG_CLI_HOME` 或优先级更高的 `--home <目录>` 覆盖。首次使用新版目录时沿用旧版内置插件的停用状态。旧自定义 SQL 定义保存在原 `catalog.toml`，如需继续使用，请将逻辑移入 Rust 程序再安装。

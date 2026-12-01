@@ -1,12 +1,14 @@
+mod builtin;
 mod catalog;
+mod install;
 
 use anyhow::{Context, Result, ensure};
-use catalog::{Catalog, Plugin};
+use catalog::Catalog;
 use clap::{Parser, Subcommand};
-use std::{env, fs, path::PathBuf, process::Command};
+use std::{env, ffi::OsString, path::PathBuf, process::Command};
 
 #[derive(Parser)]
-#[command(version, about = "达梦数据库 SQL 插件管理器")]
+#[command(version, about = "达梦数据库 Rust 插件管理器")]
 struct Cli {
     /// 插件管理目录（也可设置 DAMENG_CLI_HOME）
     #[arg(long, global = true)]
@@ -17,23 +19,35 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
-    /// 列出插件、来源、用途和启用状态
+    /// 列出插件、版本、来源和状态
     List,
-    /// 导出可编辑的 TOML 插件定义
+    /// 查看插件元数据
     Show { id: String },
-    /// 输出已启用插件的 SQL
+    /// 输出内置查询插件的 SQL
     Sql { id: String },
-    /// 使用本机 disql 客户端运行已启用的插件
+    /// 运行插件；-- 后的参数直接传给自定义插件
     Run {
         id: String,
-        /// DIsql 登录目标，例如 REPORT@dmsvc，密码由客户端提示输入
-        #[arg(long)]
-        login: String,
+        #[arg(last = true)]
+        args: Vec<OsString>,
     },
-    /// 安装本地 TOML 插件
+    /// 安装本地可执行文件，或从 GitHub 编译安装
     Install {
-        file: PathBuf,
-        /// 更新已有自定义插件并保留启用状态
+        #[arg(required_unless_present = "github", conflicts_with = "github")]
+        file: Option<PathBuf>,
+        /// GitHub 仓库 OWNER/REPO 或 HTTPS 地址
+        #[arg(long)]
+        github: Option<String>,
+        /// 指定 Git 提交
+        #[arg(long, requires = "github")]
+        rev: Option<String>,
+        /// 从 Cargo 工作区选择包
+        #[arg(long, requires = "github")]
+        package: Option<String>,
+        /// 选择要安装的 Cargo 二进制目标
+        #[arg(long, requires = "github")]
+        bin: Option<String>,
+        /// 更新已有插件并保留启用状态
         #[arg(long)]
         replace: bool,
     },
@@ -41,7 +55,7 @@ enum Action {
     Enable { id: String },
     /// 停用插件
     Disable { id: String },
-    /// 移除已安装的自定义插件
+    /// 卸载自定义插件
     Remove { id: String },
 }
 
@@ -55,72 +69,107 @@ fn home(explicit: Option<PathBuf>) -> Result<PathBuf> {
     Ok(dir)
 }
 
-fn run_plugin(plugin: &Plugin, login: &str) -> Result<()> {
-    // A relative script name also works when the system temp path contains spaces.
-    let scratch = tempfile::tempdir()?;
-    let script = format!(
-        "WHENEVER SQLERROR EXIT 1 ROLLBACK\n{}\nEXIT SUCCESS\n",
-        plugin.sql.trim_end()
-    );
-    fs::write(scratch.path().join("plugin.sql"), script)?;
-    let status = Command::new("disql")
-        .args(["-L", login, "@plugin.sql"])
-        .current_dir(scratch.path())
-        .status()
-        .context("无法启动 disql，请确认达梦客户端已安装且在 PATH 中")?;
-    ensure!(status.success(), "disql 执行失败（{status}）");
-    Ok(())
-}
-
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let dir = home(cli.home)?;
-    let load = || Catalog::load(&dir.join("catalog.toml"));
+    let load = || Catalog::load(&dir);
     match cli.command.unwrap_or(Action::List) {
-        Action::Install { file, replace } => {
-            let text = fs::read_to_string(&file)
-                .with_context(|| format!("无法读取 {}", file.display()))?;
-            let plugin: Plugin = toml::from_str(&text)
-                .with_context(|| format!("无效的插件文件 {}", file.display()))?;
-            let id = plugin.id.clone();
-            catalog::update(&dir, |catalog| catalog.install(plugin, replace))?;
+        Action::Install {
+            file,
+            github,
+            rev,
+            package,
+            bin,
+            replace,
+        } => {
+            let id = if let Some(repo) = github {
+                install::from_github(
+                    &dir,
+                    &repo,
+                    rev.as_deref(),
+                    package.as_deref(),
+                    bin.as_deref(),
+                    replace,
+                )?
+            } else {
+                let file = file.context("需要插件文件或 --github")?.canonicalize()?;
+                install::install(&dir, &file, file.display().to_string(), replace)?
+            };
             println!("已安装 {id}");
         }
         Action::Enable { id } => {
-            catalog::update(&dir, |catalog| catalog.set_enabled(&id, true))?;
+            catalog::update(&dir, |store| {
+                store.info(&id)?;
+                store.disabled.remove(&id);
+                Ok(())
+            })?;
             println!("已启用 {id}");
         }
         Action::Disable { id } => {
-            catalog::update(&dir, |catalog| catalog.set_enabled(&id, false))?;
+            catalog::update(&dir, |store| {
+                store.info(&id)?;
+                store.disabled.insert(id.clone());
+                Ok(())
+            })?;
             println!("已停用 {id}");
         }
         Action::Remove { id } => {
-            catalog::update(&dir, |catalog| catalog.remove(&id))?;
+            install::remove(&dir, &id)?;
             println!("已移除 {id}");
         }
         Action::List => {
-            let catalog = load()?;
-            println!("ID\t来源\t状态\t名称\t说明");
-            for plugin in catalog.list() {
-                let source = if catalog.is_builtin(&plugin.id) {
-                    "内置"
-                } else {
-                    "自定义"
-                };
-                let status = if catalog.enabled(&plugin.id) {
-                    "启用"
-                } else {
+            let store = load()?;
+            println!("ID\t来源\t状态\t版本\t名称\t说明");
+            let items = builtin::PLUGINS
+                .iter()
+                .map(|p| (p.info(), "内置"))
+                .chain(store.custom.values().map(|p| (p.info.clone(), "自定义")));
+            for (p, source) in items {
+                let state = if store.disabled.contains(&p.id) {
                     "停用"
+                } else {
+                    "启用"
                 };
                 println!(
-                    "{}\t{source}\t{status}\t{}\t{}",
-                    plugin.id, plugin.name, plugin.description
+                    "{}\t{source}\t{state}\t{}\t{}\t{}",
+                    p.id, p.version, p.name, p.description
                 );
             }
         }
-        Action::Show { id } => print!("{}", toml::to_string_pretty(load()?.get(&id)?)?),
-        Action::Sql { id } => println!("{}", load()?.active(&id)?.sql.trim_end()),
-        Action::Run { id, login } => run_plugin(load()?.active(&id)?, &login)?,
+        Action::Show { id } => {
+            let store = load()?;
+            print!("{}", toml::to_string_pretty(&store.info(&id)?)?);
+            if let Some(plugin) = store.custom.get(&id) {
+                println!("source = {}", toml::Value::String(plugin.source.clone()));
+            }
+        }
+        Action::Sql { id } => {
+            load()?.check_active(&id)?;
+            let plugin = builtin::find(&id).context("sql 仅用于预览内置查询")?;
+            println!("{};", plugin.query);
+        }
+        Action::Run { id, args } => {
+            if let Some(plugin) = builtin::find(&id) {
+                load()?.check_active(&id)?;
+                ensure!(args.is_empty(), "该内置插件不接受额外参数");
+                plugin.run()?;
+            } else {
+                // Keep replacement/removal from unlinking the binary before spawn.
+                let lock = catalog::lock(&dir, true)?;
+                let store = load()?;
+                store.check_active(&id)?;
+                let path = catalog::bin_dir(&dir).join(&store.custom[&id].executable);
+                let mut child = Command::new(path)
+                    .args(args)
+                    .spawn()
+                    .with_context(|| format!("无法启动插件 {id}"))?;
+                drop(lock);
+                let status = child.wait()?;
+                if !status.success() {
+                    std::process::exit(status.code().unwrap_or(1));
+                }
+            }
+        }
     }
     Ok(())
 }
