@@ -345,87 +345,198 @@ struct PreparedRestore {
     legacy_id: Option<String>,
 }
 
-// Plan all explicit command assignments before committing any part of the restore.
-// Plugins may share a declared command, but an explicitly chosen alias must be usable.
+type Rename = (Installed, String);
+
+enum RestoreStep {
+    Rename(Vec<Rename>),
+    Publish(Box<PreparedRestore>),
+}
+
+#[derive(Clone)]
+struct RestoreName {
+    name: String,
+    explicit: bool,
+}
+
+impl RestoreName {
+    fn for_plugin(info: &crate::catalog::PluginInfo, fallback_alias: Option<&str>) -> Self {
+        let alias = info.local_command.as_deref().or(fallback_alias);
+        Self {
+            name: alias.unwrap_or_else(|| info.command_name()).into(),
+            explicit: alias.is_some(),
+        }
+    }
+
+    fn conflicts(&self, other: &Self) -> bool {
+        self.name == other.name && (self.explicit || other.explicit)
+    }
+}
+
 fn plan_restore_commands(
     config: &Config,
-    renames: &[(Installed, &String)],
-    pending: Vec<PreparedRestore>,
+    mut renames: BTreeMap<String, Rename>,
+    items: Vec<PreparedRestore>,
     aliases: &BTreeMap<String, String>,
-) -> Result<Vec<PreparedRestore>> {
-    if pending.is_empty() && renames.is_empty() && aliases.is_empty() {
-        return Ok(pending);
+) -> Result<Vec<RestoreStep>> {
+    if items.is_empty() && renames.is_empty() && aliases.is_empty() {
+        return Ok(Vec::new());
     }
-    let mut commands = BTreeMap::new();
-    let mut protected = aliases.clone();
-    let incoming: BTreeSet<_> = pending.iter().map(|item| &item.candidate.info.id).collect();
-    let renamed: BTreeSet<_> = aliases.values().collect();
+    let order: Vec<_> = items
+        .iter()
+        .map(|item| item.candidate.info.id.clone())
+        .collect();
+    let mut pending: BTreeMap<_, _> = order.iter().cloned().zip(items).collect();
+    let mut current = BTreeMap::new();
     for (info, _) in Catalog::read(&config.data)?.list()? {
-        if let Some(alias) = &info.local_command
-            && !renamed.contains(&info.id)
-        {
-            protected
-                .entry(alias.clone())
-                .or_insert_with(|| info.id.clone());
-        }
-        commands.insert(info.id.clone(), info.command_name().to_owned());
+        current.insert(info.id.clone(), RestoreName::for_plugin(&info, None));
     }
-    for (old, alias) in renames {
-        commands.insert(old.info.id.clone(), (*alias).clone());
+    let mut planned = current.clone();
+    for (id, (_, alias)) in &renames {
+        planned.insert(
+            id.clone(),
+            RestoreName {
+                name: alias.clone(),
+                explicit: true,
+            },
+        );
     }
-    let mut planned = commands.clone();
-    for item in &pending {
-        let info = &item.candidate.info;
-        let previous_alias = item
+    for (id, item) in &pending {
+        let old_alias = item
             .previous
             .as_ref()
             .and_then(|old| old.info.local_command.as_deref());
-        let name = info
-            .local_command
-            .as_deref()
-            .or(previous_alias)
-            .unwrap_or_else(|| info.command_name());
-        planned.insert(info.id.clone(), name.to_owned());
+        planned.insert(
+            id.clone(),
+            RestoreName::for_plugin(&item.candidate.info, old_alias),
+        );
     }
-    for (id, name) in &planned {
-        if let Some(owner) = protected.get(name)
-            && (incoming.contains(id) || incoming.contains(owner) || aliases.contains_key(name))
+
+    for (alias, id) in aliases {
+        ensure!(
+            planned
+                .get(id)
+                .is_some_and(|n| n.explicit && n.name == *alias),
+            "{id} 的本地命令名在准备恢复时已变更，请重试"
+        );
+    }
+    let mut dependencies = BTreeMap::new();
+    for id in pending.keys().chain(renames.keys()).chain(aliases.values()) {
+        let desired = planned
+            .get(id)
+            .with_context(|| format!("{id} 已被其他进程移除，请重试"))?;
+        if let Some((owner, _)) = planned
+            .iter()
+            .find(|(other, name)| *other != id && desired.conflicts(name))
         {
-            ensure!(
-                owner == id,
-                "命令名 {name} 同时分配给 {owner} 和 {id}，请先用 dm rename 调整命名"
+            anyhow::bail!(
+                "命令名 {} 同时分配给 {id} 和 {owner}，请先用 dm rename 调整命名",
+                desired.name
             );
         }
-    }
-    // Existing identical binaries are renamed in one transaction, before replacements.
-    for (old, rename) in renames {
-        if let Some((id, _)) = commands
+        let blockers: Vec<_> = current
             .iter()
-            .find(|(id, name)| **id != old.info.id && *name == *rename)
-        {
-            anyhow::bail!("命令名 {rename} 仍由 {id} 使用，请先用 dm rename 调整命名");
-        }
+            .filter(|(other, name)| *other != id && desired.conflicts(name))
+            .map(|(other, _)| other.clone())
+            .collect();
+        dependencies.insert(id.clone(), blockers);
     }
-    let mut waiting = pending;
-    let mut ready = Vec::with_capacity(waiting.len());
-    while !waiting.is_empty() {
-        let next = waiting
-            .iter()
-            .position(|item| {
-                let info = &item.candidate.info;
-                info.local_command.as_ref().is_none_or(|alias| {
-                    !commands
+
+    let mut ready = Vec::new();
+    while !pending.is_empty() || !renames.is_empty() {
+        // A rename may exchange names with any other rename in the same transaction.
+        // Only renames that depend (transitively) on uninstalled binaries must wait.
+        let mut blocked = BTreeMap::new();
+        loop {
+            let before = blocked.len();
+            for id in renames.keys() {
+                if !blocked.contains_key(id)
+                    && let Some(owner) = dependencies[id]
                         .iter()
-                        .any(|(id, name)| id != &info.id && alias == name)
-                })
-            })
-            .context("插件替换需要相互交换执行名，请先用 dm rename 将其中一个改为临时名称后重试")?;
-        let item = waiting.remove(next);
-        let id = &item.candidate.info.id;
-        commands.insert(id.clone(), planned[id].clone());
-        ready.push(item);
+                        .find(|owner| pending.contains_key(*owner) || blocked.contains_key(*owner))
+                {
+                    blocked.insert(id.clone(), owner.clone());
+                }
+            }
+            if blocked.len() == before {
+                break;
+            }
+        }
+        if blocked.len() < renames.len() {
+            let (waiting, batch): (BTreeMap<_, _>, BTreeMap<_, _>) = renames
+                .into_iter()
+                .partition(|(id, _)| blocked.contains_key(id));
+            renames = waiting;
+            ready.push(RestoreStep::Rename(batch.into_values().collect()));
+            continue;
+        }
+        let next = order
+            .iter()
+            .filter(|id| pending.contains_key(*id))
+            .find(|id| {
+                if let Some(owner) = dependencies[*id]
+                    .iter()
+                    .find(|owner| pending.contains_key(*owner) || renames.contains_key(*owner))
+                {
+                    blocked.insert((*id).clone(), owner.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+        if let Some(id) = next {
+            ready.push(RestoreStep::Publish(Box::new(pending.remove(id).unwrap())));
+            continue;
+        }
+        // Every remaining step waits for another. Follow the links to an actual cycle.
+        let mut id = pending.keys().next().unwrap();
+        let mut seen = BTreeSet::new();
+        while seen.insert(id) {
+            id = &blocked[id];
+        }
+        let mut cycle = vec![id.as_str()];
+        let mut other = &blocked[id];
+        while other != id {
+            cycle.push(other);
+            other = &blocked[other];
+        }
+        // At least one name in a cycle is explicitly assigned by the manifest: two
+        // default names can coexist, and an unchanged alias cannot be vacated.
+        let owner = cycle
+            .iter()
+            .find(|id| aliases.values().any(|owner| owner == **id))
+            .context("插件的本地命名已变更，请重试恢复")?;
+        let mut temporary = String::from("dm-restore-temp");
+        while current
+            .values()
+            .chain(planned.values())
+            .any(|name| name.name == temporary)
+        {
+            temporary.push('-');
+        }
+        anyhow::bail!(
+            "插件 {} 存在循环命名依赖，请先执行 dm rename {owner} {temporary}，再重试恢复",
+            cycle.join("、")
+        );
     }
     Ok(ready)
+}
+
+fn apply_renames(config: &Config, renames: Vec<Rename>) -> Result<()> {
+    let _locks = renames
+        .iter()
+        .map(|(old, _)| crate::hooks::lock(&config.data, &old.info.id))
+        .collect::<Result<Vec<_>>>()?;
+    let db = Catalog::open(&config.data)?;
+    db.conn.execute_batch("BEGIN TRANSACTION")?;
+    for (old, alias) in &renames {
+        let changed = db.conn.execute("UPDATE plugins SET local_command=? WHERE id=? AND executable=? AND local_command IS NOT DISTINCT FROM ?", duckdb::params![alias, old.info.id, old.executable, old.info.local_command])?;
+        ensure!(changed == 1, "{} 已被其他进程修改，请重试", old.info.id);
+    }
+    for (old, alias) in renames {
+        db.check_local_command(&old.info.id, &alias)?;
+    }
+    db.conn.execute_batch("COMMIT")?;
+    Ok(())
 }
 
 pub async fn restore(
@@ -486,7 +597,7 @@ pub async fn restore(
         entries.push((entry, relative_path));
     }
     let mut pending = Vec::new();
-    let mut renames = Vec::new();
+    let mut renames = BTreeMap::new();
     for (entry, relative_path) in &entries {
         let origin = &entry.origin;
         let previous = Catalog::lookup(&config.data, &entry.id).await?;
@@ -518,7 +629,9 @@ pub async fn restore(
             if offline {
                 release::verify(&path.join("plugins").join(relative_path), &entry.sha256).await?;
             }
-            renames.extend(rename.map(|(old, name)| (old.clone(), name)));
+            if let Some((old, name)) = rename {
+                renames.insert(entry.id.clone(), (old.clone(), name.clone()));
+            }
             println!("{} 已安装", entry.id);
             continue;
         }
@@ -554,7 +667,9 @@ pub async fn restore(
                 && installed.is_file()
                 && candidate.same_binary(&installed).await?
             {
-                renames.extend(rename.map(|(old, name)| (old.clone(), name)));
+                if let Some((old, name)) = rename {
+                    renames.insert(entry.id.clone(), (old.clone(), name.clone()));
+                }
                 println!("{} 已安装", entry.id);
                 continue;
             }
@@ -571,27 +686,16 @@ pub async fn restore(
             legacy_id,
         });
     }
-    let pending = plan_restore_commands(config, &renames, pending, &aliases)?;
-    if !renames.is_empty() {
-        let _locks = renames
-            .iter()
-            .map(|(old, _)| crate::hooks::lock(&config.data, &old.info.id))
-            .collect::<Result<Vec<_>>>()?;
-        let db = Catalog::open(&config.data)?;
-        db.conn.execute_batch("BEGIN TRANSACTION")?;
-        // Validate the final names together so an alias swap is independent of entry order.
-        // Dropping this private connection rolls back all renames on any error.
-        for (old, alias) in &renames {
-            let changed = db.conn.execute("UPDATE plugins SET local_command=? WHERE id=? AND executable=? AND local_command IS NOT DISTINCT FROM ?", duckdb::params![alias, old.info.id, old.executable, old.info.local_command])?;
-            ensure!(changed == 1, "{} 已被其他进程修改，请重试", old.info.id);
-        }
-        for (old, alias) in renames {
-            db.check_local_command(&old.info.id, alias)?;
-        }
-        db.conn.execute_batch("COMMIT")?;
-    }
+    let steps = plan_restore_commands(config, renames, pending, &aliases)?;
     let mut examples = Vec::new();
-    for item in pending {
+    for step in steps {
+        let item = match step {
+            RestoreStep::Rename(renames) => {
+                apply_renames(config, renames)?;
+                continue;
+            }
+            RestoreStep::Publish(item) => item,
+        };
         let mode = install::Publish::Restore(item.previous, item.legacy_id);
         let info = item.candidate.publish(config, item.origin, mode).await?;
         println!("已恢复 {}", info.id);

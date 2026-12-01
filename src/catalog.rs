@@ -473,6 +473,25 @@ impl Catalog {
         Ok(())
     }
 
+    pub fn check_restore_command(&self, incoming: &PluginInfo) -> Result<()> {
+        if let Some(alias) = &incoming.local_command {
+            return self.check_local_command(&incoming.id, alias);
+        }
+        let name = incoming.command_name();
+        if let Some((owner, _)) = self
+            .list()?
+            .into_iter()
+            .find(|(info, _)| info.id != incoming.id && info.local_command.as_deref() == Some(name))
+        {
+            anyhow::bail!(
+                "命令名 {name} 已被 {} 用作本地命令，无法恢复 {}",
+                owner.id,
+                incoming.id
+            );
+        }
+        Ok(())
+    }
+
     pub fn rename_command(&self, id: &str, name: Option<&str>) -> Result<String> {
         let mut plugin = self
             .installed(id)?

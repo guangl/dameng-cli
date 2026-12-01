@@ -203,11 +203,13 @@ impl Candidate {
             Publish::Upgrade(old) => (true, Some(old)),
             Publish::Restore(old, _) => (old.is_some(), old.as_ref()),
         };
+        let restoring = matches!(mode, Publish::Restore(_, _));
         if let Some(previous) = previous {
             ensure!(id == previous.info.id, "来源插件 ID 已变化");
             ensure!(
                 old.as_ref()
-                    .is_some_and(|p| p.executable == previous.executable),
+                    .is_some_and(|p| p.executable == previous.executable
+                        && (!restoring || p.info.local_command == previous.info.local_command)),
                 "{id} 已被其他进程修改，请重新检查"
             );
         }
@@ -261,7 +263,9 @@ impl Candidate {
         let data = config.data.clone();
         let (published, info, obsolete) = blocking(move || {
             let mut db = Catalog::open(&data)?;
-            if let Some(name) = requested_name {
+            if restoring {
+                db.check_restore_command(&installed.info)?;
+            } else if let Some(name) = requested_name {
                 db.check_local_command(&installed.info.id, &name)?;
             }
             if keep_index {

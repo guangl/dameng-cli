@@ -1253,3 +1253,98 @@ fi"#,
     assert!(call(&["upgrade", id], false).contains("已被其他进程修改"));
     assert!(call(&["show", id], true).contains("version = \"1\""));
 }
+
+#[test]
+fn restore_orders_renames_and_replacements_and_applies_pure_rename_cycles() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let source = dir.join("original");
+    let dest = dir.join("restored");
+    let call = |home: &Path, args: &[&str], ok| run(home, dir, dir, args, ok);
+    // Replacement B must release x for rename A, and A must release orig for replacement C.
+    // D and E only exchange aliases, so both must be renamed in the same transaction.
+    for (file, id, old_name, new_name, replace) in [
+        ("a", "@test/a", "orig", "x", false),
+        ("b", "@test/b", "x", "y", true),
+        ("c", "@test/c", "other", "orig", true),
+        ("d", "@test/d", "one", "two", false),
+        ("e", "@test/e", "two", "one", false),
+    ] {
+        script(&dir.join(file), &plugin(id, "1"));
+        call(&dest, &["install", file, "--as", old_name], true);
+        if replace {
+            script(&dir.join(file), &plugin(id, "2"));
+        }
+        call(&source, &["install", file, "--as", new_name], true);
+    }
+    call(&source, &["export", "--bundle", "kit"], true);
+    call(&dest, &["install", "--offline", "kit", "--replace"], true);
+    for (name, id) in [
+        ("x", "@test/a"),
+        ("y", "@test/b"),
+        ("orig", "@test/c"),
+        ("two", "@test/d"),
+        ("one", "@test/e"),
+    ] {
+        assert!(call(&dest, &[name, "--dameng-plugin-info"], true).contains(id));
+    }
+}
+
+#[test]
+fn restore_explains_a_replacement_cycle_and_preserves_the_installation() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let source = dir.join("original");
+    let dest = dir.join("restored");
+    let call = |home: &Path, args: &[&str], ok| run(home, dir, dir, args, ok);
+    for (file, id, from, to) in [
+        ("a", "@test/a", "left", "right"),
+        ("b", "@test/b", "right", "left"),
+    ] {
+        script(&dir.join(file), &plugin(id, "1"));
+        call(&dest, &["install", file, "--as", from], true);
+        script(&dir.join(file), &plugin(id, "2"));
+        call(&source, &["install", file, "--as", to], true);
+    }
+    call(&source, &["export", "--bundle", "kit"], true);
+    let before = call(&dest, &["list"], true);
+    let error = call(&dest, &["install", "--offline", "kit", "--replace"], false);
+    for text in ["@test/a", "@test/b", "dm rename @test/a dm-restore-temp"] {
+        assert!(error.contains(text), "{error}");
+    }
+    assert_eq!(before, call(&dest, &["list"], true));
+    call(&dest, &["rename", "@test/a", "dm-restore-temp"], true);
+    call(&dest, &["install", "--offline", "kit", "--replace"], true);
+    assert!(call(&dest, &["right", "--dameng-plugin-info"], true).contains("@test/a"));
+}
+
+#[test]
+fn restore_rechecks_explicit_alias_ownership_after_preinstall_hook() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let source = dir.join("original");
+    let dest = dir.join("restored");
+    let call = |home: &Path, args: &[&str], ok| run(home, dir, dir, args, ok);
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_dm"), dir.join("dm")).unwrap();
+    let code = plugin("@test/scan", "1").replace(
+        "#!/bin/sh",
+        r#"#!/bin/sh
+if [ "$1" = --dameng-plugin-hook ]; then
+    if [ -f enable-hook ]; then dm rename @local/other scan || exit 1; fi
+    exit 0
+fi"#,
+    ) + "echo 'hooks = [\"pre_install\"]'\n";
+    script(&dir.join("scan"), &code);
+    script(&dir.join("other"), &plugin("@local/other", "1"));
+    call(&source, &["install", "scan"], true);
+    call(&source, &["export", "--bundle", "kit"], true);
+    call(&dest, &["install", "other"], true);
+    fs::write(dir.join("enable-hook"), "").unwrap();
+    let error = call(&dest, &["install", "--offline", "kit"], false);
+    assert!(
+        error.contains("@local/other") && error.contains("@test/scan"),
+        "{error}"
+    );
+    assert!(call(&dest, &["scan", "--dameng-plugin-info"], true).contains("@local/other"));
+    assert!(call(&dest, &["show", "@test/scan"], false).contains("找不到插件"));
+}
