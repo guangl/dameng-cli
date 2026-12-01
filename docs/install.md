@@ -19,19 +19,18 @@ GitHub Release 提供内嵌 DuckDB 的管理器。先运行 `uname -sm` 确认�
 
 ## 下载、校验并安装
 
-在下方脚本中填写包含所需文件的 Release 标签。脚本为当前平台选择文件，通过 SHA-256 校验后将其安装到用户目录。
+下方脚本默认下载最新 Release。脚本为当前平台选择文件，通过 SHA-256 校验后将其安装到用户目录。
 
 ```sh
 (
   set -eu
-  version=v0.2.2
+  base=https://github.com/guangl/dm-cli/releases/latest/download
   case "$(uname -sm)" in
     "Darwin arm64") asset=dm-aarch64-apple-darwin ;;
     "Linux aarch64") asset=dm-aarch64-unknown-linux-gnu ;;
     "Linux x86_64") asset=dm-x86_64-unknown-linux-gnu ;;
     *) echo "请从源码构建此平台的 dm" >&2; exit 1 ;;
   esac
-  base="https://github.com/guangl/dm-cli/releases/download/$version"
   stage=$(mktemp -d)
   trap 'rm -rf "$stage"' EXIT
   cd "$stage"
@@ -42,7 +41,7 @@ GitHub Release 提供内嵌 DuckDB 的管理器。先运行 `uname -sm` 确认�
   fi
   awk -v asset="$asset" '$2 == asset { print }' SHA256SUMS > selected.sha256
   if [ ! -s selected.sha256 ]; then
-    echo "$version 未提供 ${asset}，请选用其他版本或从源码构建" >&2
+    echo "所选 Release 未提供 ${asset}，请选用其他版本或从源码构建" >&2
     exit 1
   fi
   curl -fLsSO "$base/$asset"
@@ -64,7 +63,16 @@ dm --version
 dm list
 ```
 
-直接运行 `dm` 即可查看插件命令和用途。还没有安装插件时，会直接显示各插件的用途和安装命令。也可以输入 `dm install sqllog2db` 按短名安装。用 `dm search 日志` 查找日志工具，或用 `dm search` 查看随管理器提供的插件目录。查询可以离线执行，源码安装需要网络、Git 和 Cargo。使用 `dm config` 可以查看配置、日志和 DuckDB 文件的位置。
+### 安装第一个插件
+
+v0.2.1 用户可以运行 `dm install --release guangl/dm-database-sqllog2db`。v0.2.2 支持用完整 ID 安装日志工具：
+
+```sh
+dm install @guangl/sqllog2db
+dm sqllog2db --help
+```
+
+从 `main` 构建的版本还支持短名：`dm install sqllog2db`。第一次输入 `dm` 会列出插件用途和安装命令。运行 `dm search 日志` 可以离线查找插件，安装后再次搜索会显示本机的帮助命令。如果给插件取名为 `logs`，就会看到 `dm logs --help`。
 
 ## 从源码构建
 
@@ -78,7 +86,7 @@ cargo install --path . --locked --bin dm
 
 从 v0.2.1 升级前可查阅[更新日志](https://github.com/guangl/dm-cli/blob/main/CHANGELOG.md)，了解插件 ID 迁移和列表输出的变化。
 
-从 Release 安装时，将下载脚本中的版本改为新标签并再次执行。通过 Cargo 安装时，在新版源码目录重新运行安装命令。可用 `dm --version` 核对结果。已安装插件用 `dm upgrade` 升级，或用 `dm upgrade -n` 先预览，详见[命令参考](commands.md)。
+从 Release 安装时，再次执行下载脚本即可获取最新版本。要选择特定版本，将脚本中的 `base` 改为 `https://github.com/guangl/dm-cli/releases/download/<标签>`。通过 Cargo 安装时，在新版源码目录重新运行安装命令。可用 `dm --version` 核对结果。已安装插件用 `dm upgrade` 升级，或用 `dm upgrade -n` 先预览，详见[命令参考](commands.md)。
 
 ## 离线安装
 
