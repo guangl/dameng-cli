@@ -24,7 +24,7 @@ GitHub Release 提供内嵌 DuckDB 的管理器。先运行 `uname -sm` 确认�
 ```sh
 (
   set -eu
-  version=v0.2.0
+  version=v0.2.2
   case "$(uname -sm)" in
     "Darwin arm64") asset=dm-aarch64-apple-darwin ;;
     "Linux aarch64") asset=dm-aarch64-unknown-linux-gnu ;;
@@ -75,6 +75,8 @@ cargo install --path . --locked --bin dm
 ```
 
 ## 升级管理器
+
+从 v0.2.1 升级前可查阅[更新日志](https://github.com/guangl/dm-cli/blob/main/CHANGELOG.md)，了解插件 ID 迁移和列表输出的变化。
 
 从 Release 安装时，将下载脚本中的版本改为新标签并再次执行。通过 Cargo 安装时，在新版源码目录重新运行安装命令。可用 `dm --version` 核对结果。已安装插件用 `dm upgrade` 升级，或用 `dm upgrade -n` 先预览，详见[命令参考](commands.md)。
 

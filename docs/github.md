@@ -70,6 +70,8 @@ dm show @guangl/log-levels
 
 ## 标签与 Release
 
+发布 dm 管理器时，在同一份 PR 中更新仓库根目录的 [CHANGELOG.md](https://github.com/guangl/dm-cli/blob/main/CHANGELOG.md) 和安装指南中的下载版本，记录从上个标签以来的用户可见变化及升级注意事项。发布后核对标签提交、Release 说明、三个平台的程序和 SHA256SUMS。
+
 也可以在 GitHub 上用 squash 合并发布 PR，并把合并提交标题精确设为 `Release v<包版本>`。此时 main 工作流核对包版本，等待三个平台测试和安装验证通过，再为同一提交创建标签和 Release。普通合并仍只运行检查。
 
 1. 在发布 PR 中修改对应包的 `Cargo.toml` 版本并更新、提交 `Cargo.lock`。例如从 `0.1.0` 升到 `0.1.1` 时，可运行 `cargo check` 刷新锁文件，再运行上述带 `--locked` 的检查。插件的 `version` 建议取 `env!("CARGO_PKG_VERSION")`。
