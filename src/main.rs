@@ -88,13 +88,13 @@ fn main() -> Result<()> {
 
 fn execute(config: &Config, action: Action) -> Result<()> {
     let dir = config.plugins.as_path();
-    let load = || Catalog::load(dir);
     match action {
         Action::Config => {
             println!(
-                "配置文件  {}\n插件目录  {}\n日志文件  {}\n日志级别  {:?}",
+                "配置文件  {}\n插件目录  {}\n插件数据库  {}\n日志文件  {}\n日志级别  {:?}",
                 config.path.display(),
                 dir.display(),
+                dir.join(catalog::DATABASE).display(),
                 config.log_path.display(),
                 config.level
             );
@@ -149,13 +149,14 @@ fn execute(config: &Config, action: Action) -> Result<()> {
             println!("已移除 {id}");
         }
         Action::List => {
-            let store = load()?;
+            let items = Catalog::read(dir)?.list()?;
             println!("ID\t来源\t版本\t名称\t说明");
-            let items = builtin::PLUGINS
-                .iter()
-                .map(|p| (p.info(), "内置"))
-                .chain(store.custom.values().map(|p| (p.info.clone(), "自定义")));
-            for (p, source) in items {
+            for (p, origin) in items {
+                let source = if origin == "builtin" {
+                    "内置"
+                } else {
+                    "自定义"
+                };
                 println!(
                     "{}\t{source}\t{}\t{}\t{}",
                     p.id, p.version, p.name, p.description
@@ -163,10 +164,10 @@ fn execute(config: &Config, action: Action) -> Result<()> {
             }
         }
         Action::Show { id } => {
-            let store = load()?;
-            print!("{}", toml::to_string_pretty(&store.info(&id)?)?);
-            if let Some(plugin) = store.custom.get(&id) {
-                println!("source = {}", toml::Value::String(plugin.source.clone()));
+            let (info, source) = Catalog::read(dir)?.show(&id)?;
+            print!("{}", toml::to_string_pretty(&info)?);
+            if let Some(source) = source {
+                println!("source = {}", toml::Value::String(source));
             }
         }
     }

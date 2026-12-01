@@ -10,7 +10,7 @@
 | `dm-cli install --github <OWNER/REPO> [--rev COMMIT] [--package PACKAGE] [--bin BIN] [--replace]` | 通过 Cargo 从 GitHub 编译并安装一个插件。 |
 | `dm-cli update`、`dm-cli up` | 刷新全部已登记自定义插件的来源索引。用法中没有 ID 参数。 |
 | `dm-cli upgrade [-n] [ID ...]` | 升级选定插件，省略 ID 时处理全部自定义插件。可指定多个 ID。 |
-| `dm-cli config` | 打印当前配置文件、插件目录、日志文件及日志级别。首次使用管理命令时生成默认配置。 |
+| `dm-cli config` | 打印当前配置文件、插件目录、DuckDB 文件、日志文件及日志级别。首次使用管理命令时生成默认配置。 |
 | `dm-cli remove <ID>` | 移除已安装的自定义插件及管理器保存的程序副本。 |
 | `dm-cli help [命令]` | 查看总帮助或指定子命令的帮助，例如 `dm-cli help install`。 |
 

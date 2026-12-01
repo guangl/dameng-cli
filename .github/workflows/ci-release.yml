@@ -27,6 +27,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       TARGET: ${{ matrix.target }}
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -38,8 +39,8 @@ jobs:
       - name: Check and test
         run: |
           cargo fmt --all --check
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
+          cargo clippy --release --locked --all-targets -- -D warnings
+          cargo test --release --locked
       - name: Build and check the executable
         run: |
           cargo build --release --locked --package "$PACKAGE" --bin "$BINARY" --target "$TARGET"

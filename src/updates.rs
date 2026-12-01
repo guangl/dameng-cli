@@ -1,9 +1,11 @@
-use crate::catalog::{self, Catalog, GitBuild, Installed, SourceIndex};
+use crate::catalog::{Catalog, GitBuild, Installed, SourceIndex};
 use crate::config::{Config, Level};
 use crate::{builtin, install};
 use anyhow::{Context, Result, ensure};
+use duckdb::params;
 use semver::Version;
 use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -27,65 +29,166 @@ pub enum Operation {
     Upgrade { dry_run: bool },
 }
 
-fn source_index(dir: &Path, plugin: &Installed, force: bool) -> Result<SourceIndex> {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    if !force
-        && let Some(index) = &plugin.index
-        && now
-            .checked_sub(index.checked_at)
-            .is_some_and(|age| age < 24 * 60 * 60)
-    {
-        return Ok(index.clone());
-    }
+fn pinned(plugin: &Installed) -> Option<&str> {
+    plugin
+        .source
+        .strip_prefix("https://github.com/")?
+        .split_once('@')
+        .map(|(_, rev)| rev)
+}
+
+fn probe(dir: &Path, plugin: &Installed, now: u64) -> Result<SourceIndex> {
     let latest = if plugin.source.starts_with("https://github.com/") {
         install::head(&install::github_url(&plugin.source)?)?
     } else {
-        let candidate = install::Candidate::prepare(dir, Path::new(&plugin.source))?;
+        let info = install::source_info(dir, Path::new(&plugin.source))?;
         ensure!(
-            candidate.info.id == plugin.info.id,
+            info.id == plugin.info.id,
             "来源文件的插件 ID 为 {}，预期为 {}",
-            candidate.info.id,
+            info.id,
             plugin.info.id
         );
-        candidate.info.version
+        info.version
     };
-    let index = SourceIndex {
+    Ok(SourceIndex {
         checked_at: now,
         latest,
-    };
-    let _lock = catalog::lock(dir)?;
-    let mut catalog = Catalog::load(dir)?;
-    let entry = catalog
-        .custom
-        .get_mut(&plugin.info.id)
-        .filter(|p| p.executable == plugin.executable)
-        .context("插件已被其他进程修改，请重试")?;
-    // A concurrent refresh may already have published a newer observation.
-    if entry.index != plugin.index
-        && let Some(saved) = &entry.index
-    {
-        return Ok(saved.clone());
-    }
-    entry.index = Some(index.clone());
-    catalog.save(dir)?;
-    Ok(index)
+    })
 }
 
-fn process_plugin(dir: &Path, plugin: &Installed, operation: Operation) -> Result<String> {
+// Only stale entries require a worker. Keep registry locks out of source probes,
+// then merge the observations once, checking for replacements and concurrent refreshes.
+fn refresh_indices<'a>(
+    dir: &Path,
+    plugins: &[&'a Installed],
+    force: bool,
+) -> Result<BTreeMap<&'a str, Result<SourceIndex>>> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let stale: Vec<_> = plugins
+        .iter()
+        .copied()
+        .filter(|p| {
+            pinned(p).is_none()
+                && (force
+                    || !p.index.as_ref().is_some_and(|idx| {
+                        now.checked_sub(idx.checked_at)
+                            .is_some_and(|age| age < 24 * 60 * 60)
+                    }))
+        })
+        .collect();
+    if stale.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+
+    let observe = |group: &[&'a Installed]| {
+        group
+            .iter()
+            .map(|&p| (p, probe(dir, p, now)))
+            .collect::<Vec<_>>()
+    };
+    let observations = if stale.len() == 1 {
+        observe(&stale)
+    } else {
+        // Bound simultaneous child processes and network requests even on large hosts.
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = stale
+                .chunks(stale.len().div_ceil(8))
+                .map(|group| scope.spawn(move || observe(group)))
+                .collect();
+            workers
+                .into_iter()
+                .flat_map(|worker| worker.join().expect("plugin metadata worker panicked"))
+                .collect()
+        })
+    };
+    let mut results = BTreeMap::new();
+    let mut pending = Vec::new();
+    for (plugin, result) in observations {
+        match result {
+            Ok(index) => pending.push((plugin, index)),
+            Err(e) => {
+                results.insert(plugin.info.id.as_str(), Err(e));
+            }
+        }
+    }
+    if !pending.is_empty() {
+        let mut db = Catalog::open(dir)?;
+        let tx = db.conn.transaction()?;
+        tx.execute_batch(
+            "CREATE TEMP TABLE observations (
+            id VARCHAR, executable VARCHAR, prev_time UBIGINT, prev_latest VARCHAR,
+            new_time UBIGINT, new_latest VARCHAR)",
+        )?;
+        {
+            let mut rows = tx.appender("observations")?;
+            for (p, index) in &pending {
+                let previous = p.index.as_ref();
+                rows.append_row(params![
+                    p.info.id,
+                    p.executable,
+                    previous.map(|i| i.checked_at),
+                    previous.map(|i| &i.latest),
+                    index.checked_at,
+                    index.latest
+                ])?;
+            }
+            rows.flush()?;
+        }
+        tx.execute_batch("UPDATE plugins p SET checked_at=o.new_time, latest=o.new_latest
+            FROM observations o WHERE p.id=o.id AND p.executable=o.executable
+            AND p.checked_at IS NOT DISTINCT FROM o.prev_time
+            AND p.latest IS NOT DISTINCT FROM o.prev_latest
+            AND (p.checked_at IS DISTINCT FROM o.new_time OR p.latest IS DISTINCT FROM o.new_latest)")?;
+        let mut saved: BTreeMap<String, SourceIndex> = {
+            let mut q = tx.prepare(
+                "SELECT p.id, p.checked_at, p.latest FROM plugins p
+                JOIN observations o ON p.id=o.id AND p.executable=o.executable
+                WHERE p.checked_at IS NOT NULL",
+            )?;
+            q.query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    SourceIndex {
+                        checked_at: r.get(1)?,
+                        latest: r.get(2)?,
+                    },
+                ))
+            })?
+            .collect::<duckdb::Result<_>>()?
+        };
+        tx.commit()?;
+        for (p, _) in pending {
+            let id = p.info.id.as_str();
+            results.insert(id, saved.remove(id).context("插件已被其他进程修改，请重试"));
+        }
+    }
+    Ok(results)
+}
+
+fn process_plugin(
+    dir: &Path,
+    plugin: &Installed,
+    operation: Operation,
+    refreshed: Option<Result<SourceIndex>>,
+) -> Result<String> {
     let source = &plugin.source;
     let github = source.starts_with("https://github.com/");
-    if github && let Some((_, rev)) = source.split_once('@') {
+    if let Some(rev) = pinned(plugin) {
         return Ok(format!("固定提交 {rev}"));
     }
-    let index = source_index(dir, plugin, matches!(operation, Operation::Update))?;
-    let latest = index.latest;
+    let refreshed = refreshed.transpose()?;
+    let index = refreshed
+        .as_ref()
+        .or(plugin.index.as_ref())
+        .context("缺少插件索引")?;
+    let latest = &index.latest;
     let apply = matches!(operation, Operation::Upgrade { dry_run: false });
     if github {
         ensure!(
             matches!(latest.len(), 40 | 64) && latest.bytes().all(|c| c.is_ascii_hexdigit()),
             "索引提交无效，请重新运行 dm-cli update"
         );
-        if plugin.build.as_ref().is_some_and(|b| b.revision == latest) {
+        if plugin.build.as_ref().is_some_and(|b| &b.revision == latest) {
             return Ok("已是最新提交".into());
         }
         let short = &latest[..12];
@@ -102,17 +205,17 @@ fn process_plugin(dir: &Path, plugin: &Installed, operation: Operation) -> Resul
     }
 
     let old = &plugin.info.version;
-    if &latest == old {
+    if latest == old {
         return Ok(format!("已是最新版本 {old}"));
     }
-    match version(&latest)?.cmp_precedence(&version(old)?) {
+    match version(latest)?.cmp_precedence(&version(old)?) {
         Ordering::Less => Ok(format!("已安装 {old}，来源版本 {latest} 较旧")),
         Ordering::Equal => Ok(format!("已是最新版本 {old}")),
         Ordering::Greater if !apply => Ok(format!("可升级 {old} → {latest}")),
         Ordering::Greater => {
             let candidate = install::Candidate::prepare(dir, Path::new(source))?;
             ensure!(
-                candidate.info.version == latest,
+                &candidate.info.version == latest,
                 "来源文件的版本已变化，请重新运行 dm-cli update"
             );
             candidate.publish(dir, source.clone(), None, true, Some(plugin))?;
@@ -122,19 +225,40 @@ fn process_plugin(dir: &Path, plugin: &Installed, operation: Operation) -> Resul
 }
 
 pub fn process(config: &Config, ids: &[String], operation: Operation) -> Result<()> {
-    let store = Catalog::load(&config.plugins)?;
-    for id in ids {
-        store.info(id)?;
-        if builtin::find(id).is_some() {
-            println!("{id} 随 dm-cli 一起更新");
+    let selected = {
+        let db = Catalog::read(&config.plugins)?;
+        if ids.is_empty() {
+            db.all_installed()?
+        } else {
+            let mut selected = Vec::new();
+            for id in ids.iter().collect::<BTreeSet<_>>() {
+                if builtin::find(id).is_some() {
+                    println!("{id} 随 dm-cli 一起更新");
+                } else {
+                    selected.push(
+                        db.installed(id)?
+                            .with_context(|| format!("找不到插件 {id}"))?,
+                    );
+                }
+            }
+            selected
         }
-    }
+    };
+    let plugins: Vec<_> = selected.iter().collect();
+    let mut refreshed = refresh_indices(
+        &config.plugins,
+        &plugins,
+        matches!(operation, Operation::Update),
+    )?;
     let mut failed = 0;
-    for (name, plugin) in &store.custom {
-        if !ids.is_empty() && !ids.contains(name) {
-            continue;
-        }
-        match process_plugin(&config.plugins, plugin, operation) {
+    for plugin in plugins {
+        let name = &plugin.info.id;
+        match process_plugin(
+            &config.plugins,
+            plugin,
+            operation,
+            refreshed.remove(name.as_str()),
+        ) {
             Ok(result) => {
                 println!("{name}  {result}");
                 config.record(Level::Info, &format!("{name} {result}"));
@@ -149,7 +273,7 @@ pub fn process(config: &Config, ids: &[String], operation: Operation) -> Result<
     ensure!(failed == 0, "{failed} 个插件处理失败");
     match operation {
         Operation::Update => println!("已刷新插件索引"),
-        Operation::Upgrade { .. } if store.custom.is_empty() && ids.is_empty() => {
+        Operation::Upgrade { .. } if selected.is_empty() && ids.is_empty() => {
             println!("没有需要升级的插件")
         }
         _ => {}

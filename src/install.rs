@@ -54,7 +54,10 @@ pub fn build_github(dir: &Path, url: &str, build: &GitBuild) -> Result<Candidate
     let mut cargo = Command::new("cargo");
     cargo
         .args(["install", "--git", url, "--locked", "--root"])
-        .arg(stage.path());
+        .arg(stage.path())
+        // Avoid accidentally publishing another checkout's binary from a shared target directory.
+        .arg("--target-dir")
+        .arg(stage.path().join("build"));
     cargo.arg(format!("--rev={}", build.revision));
     if let Some(bin) = &build.bin {
         cargo.arg(format!("--bin={bin}"));
@@ -74,6 +77,40 @@ pub fn build_github(dir: &Path, url: &str, build: &GitBuild) -> Result<Candidate
         "需要一个插件程序；可用 --bin 指定二进制目标"
     );
     Candidate::prepare(dir, &binaries.pop().unwrap())
+}
+
+fn read_info(path: &Path) -> Result<PluginInfo> {
+    let output = Command::new(fs::canonicalize(path)?)
+        .arg("--dameng-plugin-info")
+        .output()
+        .context("无法启动插件，请使用本平台编译的 Rust 可执行文件")?;
+    ensure!(
+        output.status.success(),
+        "插件元数据命令失败（{}）：{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    let info: PluginInfo =
+        toml::from_str(std::str::from_utf8(&output.stdout)?).context("无效的插件元数据")?;
+    info.validate()?;
+    ensure!(builtin::find(&info.id).is_none(), "{} 为内置插件", info.id);
+    Ok(info)
+}
+
+// A downloaded binary may lack execute permission or live on a noexec mount.
+// Probe those through the same private executable copy used during installation.
+pub fn source_info(dir: &Path, path: &Path) -> Result<PluginInfo> {
+    ensure!(path.is_file(), "找不到插件程序 {}", path.display());
+    match read_info(path) {
+        Err(err)
+            if err
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) =>
+        {
+            Ok(Candidate::prepare(dir, path)?.info)
+        }
+        result => result,
+    }
 }
 
 pub struct Candidate {
@@ -96,20 +133,7 @@ impl Candidate {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&candidate, fs::Permissions::from_mode(0o700))?;
         }
-        let output = Command::new(fs::canonicalize(&candidate)?)
-            .arg("--dameng-plugin-info")
-            .output()
-            .context("无法启动插件，请使用本平台编译的 Rust 可执行文件")?;
-        ensure!(
-            output.status.success(),
-            "插件元数据命令失败（{}）：{}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-        let info: PluginInfo =
-            toml::from_str(std::str::from_utf8(&output.stdout)?).context("无效的插件元数据")?;
-        info.validate()?;
-        ensure!(builtin::find(&info.id).is_none(), "{} 为内置插件", info.id);
+        let info = read_info(&candidate)?;
         Ok(Self {
             path: candidate,
             info,
@@ -129,32 +153,29 @@ impl Candidate {
             info,
         } = self;
         let id = info.id.clone();
-        let _lock = catalog::lock(dir)?;
-        let mut store = Catalog::load(dir)?;
+        let db = Catalog::open(dir)?;
+        let old = db.installed(&id)?;
         if let Some(previous) = previous {
             ensure!(id == previous.info.id, "来源插件 ID 已变化");
             ensure!(
-                store
-                    .custom
-                    .get(&id)
+                old.as_ref()
                     .is_some_and(|p| p.executable == previous.executable),
                 "{id} 已被其他进程修改，请重新检查"
             );
         }
         ensure!(
-            replace || !store.custom.contains_key(&id),
+            replace || old.is_none(),
             "{id} 已安装，更新请使用 --replace"
         );
         let installed = Installed {
             info,
             source,
             build,
-            index: previous.and_then(|_| store.custom.get(&id)?.index.clone()),
+            index: previous.and_then(|_| old.as_ref()?.index.clone()),
             executable: candidate.file_name().unwrap().to_str().unwrap().into(),
         };
-        let old = store.custom.insert(id.clone(), installed);
         let published = candidate.keep()?;
-        if let Err(err) = store.save(dir) {
+        if let Err(err) = installed.write(&db.conn) {
             discard(published);
             return Err(err);
         }
@@ -167,13 +188,12 @@ impl Candidate {
 
 pub fn remove(dir: &Path, id: &str) -> Result<()> {
     ensure!(builtin::find(id).is_none(), "内置目录项随 dm-cli 一起安装");
-    let _lock = catalog::lock(dir)?;
-    let mut store = Catalog::load(dir)?;
-    let old = store
-        .custom
-        .remove(id)
+    let db = Catalog::open(dir)?;
+    let old = db
+        .installed(id)?
         .with_context(|| format!("找不到插件 {id}"))?;
-    store.save(dir)?;
+    db.conn
+        .execute("DELETE FROM plugins WHERE id=? AND origin<>'builtin'", [id])?;
     discard(catalog::bin_dir(dir).join(old.executable));
     Ok(())
 }

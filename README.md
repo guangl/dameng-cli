@@ -44,7 +44,7 @@ dm-cli upgrade                 # 升级全部有更新的插件
 dm-cli upgrade plugin1 plugin2 # 仅升级指定插件
 ```
 
-`update`（别名 `up`）将可用版本或 Git 提交号写入插件目录的清单。已安装的程序在 `upgrade` 时替换。直接执行 `upgrade` 时，缺少索引或索引超过 24 小时的来源会自动刷新。固定提交会跳过。当前项目从本地 Cargo 工作区安装，管理器本体随本地构建更新。
+`update`（别名 `up`）将可用版本或 Git 提交号写入插件目录的 DuckDB 数据库。已安装的程序在 `upgrade` 时替换。直接执行 `upgrade` 时，缺少索引或索引超过 24 小时的来源会自动刷新。固定提交会跳过。当前项目从本地 Cargo 工作区安装，管理器本体随本地构建更新。
 
 | 安装来源 | 更新依据 |
 | --- | --- |
@@ -68,6 +68,30 @@ level = "info"
 ```
 
 `info` 记录操作结果和错误，`error` 仅记录错误，`off` 关闭文件日志。修改配置后下次调用即生效。`plugin_dir` 指向包含插件清单和二进制文件的目录；切换这个值会切换管理的插件集合。
+
+## 用 DuckDB 查询插件
+
+`dm-cli config` 显示插件数据库的绝对路径。首次列出或管理插件时，程序会创建 `plugins.duckdb`，在同一个事务中登记内置目录项并迁入已有的 `catalog-v2.toml`。迁移保留旧文件作为备份；之后增删、升级和刷新索引均写入 DuckDB。可执行文件仍保存在插件目录的 `bin/` 下。
+
+`plugins` 表每个插件一行，主键是 `id`。可直接用 DuckDB CLI 打开默认位置：
+
+```sh
+duckdb -readonly ~/.config/dameng_cli/plugins.duckdb
+```
+
+```sql
+SELECT id, name, version, origin, source FROM plugins ORDER BY origin, id;
+
+SELECT id, revision AS installed_commit, latest AS indexed_commit,
+       to_timestamp(checked_at) AS last_checked
+FROM plugins
+WHERE origin = 'github'
+ORDER BY id;
+```
+
+`origin` 可取 `builtin`、`github` 或 `file`。`api_version`、`description` 来自插件协议，`executable` 为管理器保存的文件名。`revision`、`package`、`bin` 记录 GitHub 构建选项。`latest` 保存已探测的提交号或本地版本号，`checked_at` 是 Unix 秒。缺省字段为 SQL NULL。
+
+只读查询可以共存。运行安装、移除或刷新等写入命令前，请先退出外部 DuckDB 会话，释放数据库文件锁。管理器自身用文件锁协调进程，探测插件和编译期间会释放数据库连接。默认发布构建内嵌 DuckDB，引擎随管理器安装；上述交互式 SQL 示例使用单独的 DuckDB CLI。
 
 ## Rust 插件适配协议 v1
 

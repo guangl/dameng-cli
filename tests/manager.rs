@@ -53,6 +53,12 @@ fn install_binary_and_manage_lifecycle() {
     call(dir, &["install", path], true);
     call(dir, &["install", path], false);
     assert!(call(dir, &["list"], true).contains("log-levels\t自定义\t1.0"));
+    // Release download clients may save binaries without execute permission.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o600)).unwrap();
+    }
     assert!(call(dir, &["update"], true).contains("已是最新"));
     checked(
         Command::new("rustc")
@@ -75,10 +81,10 @@ fn install_binary_and_manage_lifecycle() {
     fs::remove_file(&binary).unwrap();
     // A fresh index survives process restarts even when the original file moves.
     assert!(call(dir, &["upgrade", "-n"], true).contains("已是最新版本 2.0"));
-    let catalog_path = dir.join("catalog-v2.toml");
-    let mut catalog: toml::Table = fs::read_to_string(&catalog_path).unwrap().parse().unwrap();
-    catalog["custom"]["log-levels"]["index"]["checked_at"] = 0.into();
-    fs::write(catalog_path, toml::to_string(&catalog).unwrap()).unwrap();
+    duckdb::Connection::open(dir.join("plugins.duckdb"))
+        .unwrap()
+        .execute("UPDATE plugins SET checked_at=0 WHERE id='log-levels'", [])
+        .unwrap();
     call(dir, &["upgrade", "-n"], false);
     call(dir, &["update"], false);
     assert!(call(dir, &["list"], true).contains("log-levels\t自定义\t2.0"));
@@ -224,4 +230,152 @@ fn config_controls_storage_and_logging() {
     .unwrap();
     call(dir, &["list"], true);
     assert!(!dir.join("off.log").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn refresh_keeps_concurrent_removal_and_successful_siblings() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let mut records = String::new();
+    for id in ["vanished", "healthy", "broken"] {
+        records.push_str(&format!(
+            r#"
+[custom.{id}]
+source = "https://github.com/test/{id}.git"
+executable = "plugin-{id}"
+[custom.{id}.info]
+api_version = 1
+id = "{id}"
+name = "{id}"
+description = "fixture"
+version = "1.0.0"
+"#
+        ));
+    }
+    fs::write(dir.join("catalog-v2.toml"), records).unwrap();
+    let git = dir.join("git");
+    fs::write(
+        &git,
+        r#"#!/bin/sh
+case "$3" in
+  */vanished.git)
+    touch started
+    while [ ! -f resume ]; do sleep 0.02; done ;;
+  */broken.git) exit 1 ;;
+esac
+echo '0123456789abcdef0123456789abcdef01234567 HEAD'
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut update = cli(dir)
+        .arg("update")
+        .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !dir.join("started").exists() {
+        if Instant::now() >= deadline {
+            fs::write(dir.join("resume"), "").unwrap();
+            let _ = update.kill();
+            panic!("source probe did not start");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let removal = cli(dir).args(["remove", "vanished"]).output().unwrap();
+    fs::write(dir.join("resume"), "").unwrap();
+    assert!(removal.status.success());
+    let result = update.wait_with_output().unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stdout).contains("healthy"));
+    let db = duckdb::Connection::open(dir.join("plugins.duckdb")).unwrap();
+    let records = db
+        .prepare("SELECT id, latest FROM plugins WHERE origin='github' ORDER BY id")
+        .unwrap()
+        .query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })
+        .unwrap()
+        .collect::<duckdb::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(
+        records,
+        vec![
+            ("broken".into(), None),
+            (
+                "healthy".into(),
+                Some("0123456789abcdef0123456789abcdef01234567".into())
+            )
+        ]
+    );
+}
+
+#[test]
+fn migrates_legacy_catalog_atomically_and_only_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let path = dir.join("catalog-v2.toml");
+    let record = r#"
+[custom.legacy]
+source = "https://github.com/test/repo.git"
+executable = "plugin-legacy"
+[custom.legacy.info]
+id = "legacy"
+api_version = 1
+name = "插件"
+description = "已安装插件"
+version = "1.0"
+[custom.legacy.build]
+revision = "prior-commit"
+package = "pkg"
+bin = "tool"
+[custom.legacy.index]
+checked_at = 1700000000
+latest = "new-commit"
+"#;
+    fs::write(&path, record.replace("plugin-legacy", "../outside")).unwrap();
+    call(dir, &["list"], false);
+    fs::write(&path, record).unwrap();
+    assert!(call(dir, &["list"], true).contains("legacy\t自定义\t1.0"));
+    {
+        let readonly = duckdb::Config::default()
+            .access_mode(duckdb::AccessMode::ReadOnly)
+            .unwrap();
+        let db = duckdb::Connection::open_with_flags(dir.join("plugins.duckdb"), readonly).unwrap();
+        assert!(call(dir, &["show", "legacy"], true).contains("legacy"));
+        let metadata: (String, String, String, u64, String) = db
+            .query_row(
+                "SELECT revision,package,bin,checked_at,latest FROM plugins WHERE id='legacy'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            metadata,
+            (
+                "prior-commit".into(),
+                "pkg".into(),
+                "tool".into(),
+                1700000000,
+                "new-commit".into()
+            )
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM plugins WHERE origin='builtin'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            4
+        );
+    }
+    call(dir, &["remove", "legacy"], true);
+    assert_eq!(fs::read_to_string(&path).unwrap(), record);
+    call(dir, &["show", "legacy"], false);
 }
