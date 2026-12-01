@@ -878,3 +878,192 @@ fn catalog_write_failure_preserves_binary_and_discards_candidate() {
     );
     assert_eq!(fs::read_dir(dir.join("bin")).unwrap().count(), 2);
 }
+
+#[test]
+fn restore_keeps_local_commands_in_manifests_and_bundles() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let source = dir.join("source");
+    let call = |home: &Path, args: &[&str], ok| run(home, dir, dir, args, ok);
+    for owner in ["alice", "bob"] {
+        script(&dir.join(owner), &plugin(&format!("@{owner}/scan"), "1"));
+        call(&source, &["install", owner], true);
+    }
+    call(&source, &["rename", "@bob/scan", "scan-b"], true);
+    call(&source, &["export", "snapshot.toml"], true);
+    call(&source, &["export", "--bundle", "kit"], true);
+
+    for (home, args) in [
+        ("manifest", vec!["restore", "snapshot.toml"]),
+        ("offline", vec!["install", "--offline", "kit"]),
+    ] {
+        let dest = dir.join(home);
+        call(&dest, &args, true);
+        let show = || call(&dest, &["show", "@bob/scan", "--format", "json"], true);
+        assert!(show().contains("scan-b"));
+        call(&dest, &["scan-b", "--dameng-plugin-info"], true);
+        call(&dest, &["scan", "--dameng-plugin-info"], true);
+        let binary = call(&dest, &["show", "@bob/scan", "--path"], true);
+        call(&dest, &["rename", "@bob/scan", "other"], true);
+        assert!(call(&dest, &args, false).contains("--replace"));
+        let mut replace = args.clone();
+        replace.push("--replace");
+        call(&dest, &replace, true);
+        assert!(show().contains("scan-b"));
+        assert_eq!(binary, call(&dest, &["show", "@bob/scan", "--path"], true));
+        assert!(call(&dest, &args, true).contains("已安装"));
+    }
+}
+
+#[test]
+fn target_bundle_downloads_checked_assets_and_defers_metadata_until_restore() {
+    use sha2::{Digest, Sha256};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let host = dir.join("host");
+    let target = env!("DM_TARGET");
+    let other = "foreign-target";
+    let native = plugin("@test/sample", "9.7");
+    let content = [
+        (10, format!("sample-{target}"), native.as_bytes()),
+        (11, format!("sample-{other}"), b"foreign plugin" as &[u8]),
+        (20, format!("dm-{other}"), b"foreign manager" as &[u8]),
+    ];
+    let mut assets = vec![];
+    for (id, name, bytes) in content {
+        fs::write(dir.join(id.to_string()), bytes).unwrap();
+        let digest: String = Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assets.push(serde_json::json!({"id":id,"name":name,"digest":format!("sha256:{digest}")}));
+    }
+    let sample = serde_json::json!({"tag_name":"v1","assets":&assets[..2]});
+    let manager = serde_json::json!({"tag_name":"v0.2.2","assets":&assets[2..]});
+    fs::write(dir.join("latest"), sample.to_string()).unwrap();
+    fs::write(dir.join("v1"), sample.to_string()).unwrap();
+    fs::write(dir.join("manager"), manager.to_string()).unwrap();
+    mirror_releases(dir);
+    let curl = dir.join("curl");
+    let script_text = fs::read_to_string(&curl).unwrap().replace("  *) exit 22", "  */guangl/dm-cli/releases/latest) exec /bin/cat manager ;;\n  */guangl/dm-cli/releases/assets/20) exec /bin/cat 20 ;;\n  *) exit 22");
+    script(&curl, &script_text);
+    let call = |home: &Path, args: &[&str], ok| run(home, dir, dir, args, ok);
+    let export = |kit: &str, platform: &str, ok| {
+        call(
+            &host,
+            &[
+                "export",
+                "--bundle",
+                kit,
+                "--target",
+                platform,
+                "--plugin",
+                "@test/sample",
+            ],
+            ok,
+        )
+    };
+    export("native", target, true);
+    let fresh = dir.join("fresh");
+    let offline = || {
+        run(
+            &fresh,
+            dir,
+            &dir.join("no-tools"),
+            &["install", "--offline", "native"],
+            true,
+        )
+    };
+    let manifest_path = dir.join("native/manifest.toml");
+    let snapshot = fs::read_to_string(&manifest_path).unwrap();
+    fs::rename(
+        dir.join("native/plugins/@test/sample"),
+        dir.join("native/plugins/@test/other"),
+    )
+    .unwrap();
+    fs::write(
+        &manifest_path,
+        snapshot.replace("@test/sample", "@test/other"),
+    )
+    .unwrap();
+    assert!(
+        call(&fresh, &["install", "--offline", "native"], false).contains("插件元数据与清单不匹配")
+    );
+    assert_eq!(call(&fresh, &["list"], true).lines().count(), 1);
+    fs::rename(
+        dir.join("native/plugins/@test/other"),
+        dir.join("native/plugins/@test/sample"),
+    )
+    .unwrap();
+    fs::write(&manifest_path, snapshot).unwrap();
+    offline();
+    assert!(offline().contains("已安装"));
+    let details = call(&fresh, &["show", "@test/sample"], true);
+    assert!(
+        details.contains("9.7")
+            && details.contains("v1")
+            && details.contains("https://github.com/test/sample")
+    );
+    assert_eq!(call(&host, &["list"], true).lines().count(), 1);
+    call(&host, &["install", "@test/sample", "--as", "report"], true);
+    fs::remove_file(dir.join("latest")).unwrap(); // use the installed tag
+    export("linux", other, true);
+    assert_eq!(fs::read(dir.join("linux/dm")).unwrap(), b"foreign manager");
+    assert_eq!(
+        fs::read(dir.join("linux/plugins/@test/sample")).unwrap(),
+        b"foreign plugin"
+    );
+    let manifest = fs::read_to_string(dir.join("linux/manifest.toml")).unwrap();
+    for expected in [
+        "foreign-target",
+        "report",
+        "9.7",
+        "v1",
+        "https://github.com/test/sample",
+    ] {
+        assert!(manifest.contains(expected));
+    }
+    assert!(call(&fresh, &["install", "--offline", "linux"], false).contains("当前平台"));
+    assert!(
+        Command::new("shasum")
+            .current_dir(dir.join("linux"))
+            .args(["-a", "256", "-c", "SHA256SUMS"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(
+        dir.join("manager"),
+        manager.to_string().replace("v0.2.2", "v0.2.1"),
+    )
+    .unwrap();
+    assert!(export("old", other, false).contains("--manager"));
+    assert!(!dir.join("old").exists());
+    call(
+        &host,
+        &[
+            "export",
+            "--bundle",
+            "custom",
+            "--target",
+            other,
+            "--manager",
+            "20",
+        ],
+        true,
+    );
+    fs::write(dir.join("11"), "bad").unwrap();
+    assert!(export("bad", other, false).contains("SHA-256"));
+    assert!(!dir.join("bad").exists());
+    assert!(export("missing", "absent", false).contains("没有 absent"));
+    script(&dir.join("local"), &plugin("@test/local", "1"));
+    call(&host, &["install", "local"], true);
+    assert!(
+        call(
+            &host,
+            &["export", "--bundle", "mixed", "--target", other],
+            false
+        )
+        .contains("不是 Release 来源")
+    );
+}

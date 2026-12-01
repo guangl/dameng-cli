@@ -47,7 +47,23 @@ pub async fn execute(
         Action::Export {
             destination,
             bundle,
-        } => blocking(move || transfer::export(&config, &destination, bundle)).await?,
+            target,
+            plugins,
+            manager,
+        } => {
+            if let Some(target) = target {
+                transfer::release_bundle(
+                    &config,
+                    &destination,
+                    &target,
+                    plugins,
+                    manager.as_deref(),
+                )
+                .await?;
+            } else {
+                blocking(move || transfer::export(&config, &destination, bundle)).await?;
+            }
+        }
         Action::Restore {
             manifest,
             files_dir,
@@ -89,12 +105,7 @@ pub async fn execute(
                 .and_then(|path| path.to_str())
                 .filter(|value| value.starts_with('@') && value.contains('/'));
             let (mut candidate, origin) = if let Some(id) = requested_id {
-                catalog::validate_id(id)?;
-                let repo = match id {
-                    "@guangl/upgrade-remind" => "guangl/dm-upgrade-remind",
-                    "@guangl/sqllog2db" => "guangl/dm-database-sqllog2db",
-                    _ => &id[1..],
-                };
+                let repo = release::repo_for_id(id)?;
                 let (candidate, origin) =
                     release::prepare(&config.plugins, repo, None, None).await?;
                 ensure!(

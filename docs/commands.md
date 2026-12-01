@@ -23,6 +23,7 @@ title: dm 命令与参数
 | `dm export FILE` | 将全部已安装插件导出为 TOML 清单。 |
 | `dm restore FILE [--files-dir DIR] [--replace]` | 按记录的 Git 提交、Release 标签或本地来源恢复。`--files-dir` 指定本地来源文件目录，相对路径为 `@作者名/插件名`。 |
 | `dm export --bundle DIR` | 在新目录中写入管理器、清单、插件可执行文件和 SHA256SUMS。 |
+| `dm export --bundle DIR --target TRIPLE [--plugin ID ...] [--manager FILE]` | 打包目标平台管理器和指定 Release 插件。每个 ID 单独加 `--plugin`，省略时选中全部已安装插件。 |
 | `dm install --offline DIR [--replace]` | 从同平台的离线包安装全部插件，保留各自的安装来源。 |
 | `dm update`、`dm up` | 刷新全部已登记自定义插件的来源索引。用法中没有 ID 参数。 |
 | `dm upgrade [-n] [ID ...]` | 升级选定插件，省略 ID 时处理全部自定义插件。可指定多个 ID。 |

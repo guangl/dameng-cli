@@ -15,6 +15,15 @@ use crate::install::{Candidate, github_url};
 
 pub const TARGET: &str = env!("DM_TARGET");
 
+pub fn repo_for_id(id: &str) -> Result<&str> {
+    crate::catalog::validate_id(id)?;
+    Ok(match id {
+        "@guangl/upgrade-remind" => "guangl/dm-upgrade-remind",
+        "@guangl/sqllog2db" => "guangl/dm-database-sqllog2db",
+        _ => &id[1..],
+    })
+}
+
 pub fn sha256(path: &Path) -> Result<String> {
     let mut input = File::open(path).with_context(|| format!("读取 {}", path.display()))?;
     let mut hash = Sha256::new();

@@ -96,6 +96,15 @@ pub enum Action {
         destination: PathBuf,
         #[arg(long)]
         bundle: bool,
+        /// 准备指定平台的 Release 离线包，默认包含全部已安装插件
+        #[arg(long, requires = "bundle")]
+        target: Option<String>,
+        /// 选择插件 ID，可重复指定；未安装的插件从最新 Release 获取
+        #[arg(long = "plugin", value_name = "ID", requires = "target")]
+        plugins: Vec<String>,
+        /// 使用自行提供的目标平台 dm 程序
+        #[arg(long, value_name = "FILE", requires = "target")]
+        manager: Option<PathBuf>,
     },
     /// 按清单恢复安装来源和版本
     Restore {

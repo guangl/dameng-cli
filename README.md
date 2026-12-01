@@ -37,7 +37,7 @@ dm remove @guangl/log-levels
 
 插件 ID 统一为 `@作者名/插件名`，由插件的 TOML 或 JSON 元数据声明。执行时用插件声明的命令，例如 `dm log-levels sample.log`。可选元数据字段 `command` 指定命令名，省略时取 ID 中斜杠后的部分。`dm list` 会列出命令名。多个插件使用同一个执行名时，每次调用都会列出冲突的完整 ID 并退出。例如两个插件都叫 `scan`，可以运行 `dm rename @bob/scanner scan-b`，再分别用 `dm scan` 和 `dm scan-b` 执行。安装时也可直接指定 `dm install @bob/scanner --as scan-b`。`--github` 和 `--release` 的参数仍是 GitHub 仓库地址。
 
-旧安装记录和 v1 清单会自动补全 ID。GitHub 来源采用小写仓库所有者，本地来源采用 `@local`，插件名保留原 ID（包括已有的 `dm-`）。运行 `dm list` 可查看迁移结果。已有插件的钩子继续使用原数据目录。新版导出 v2 清单，离线包中每个插件的相对路径为 `plugins/@作者名/插件名`。
+旧安装记录和 v1 清单会自动补全 ID。GitHub 来源采用小写仓库所有者，本地来源采用 `@local`，插件名保留原 ID（包括已有的 `dm-`）。运行 `dm list` 可查看迁移结果。已有插件的钩子继续使用原数据目录。管理器兼容 v1 至 v3 清单。导出时保留本地执行名，离线包中每个插件的相对路径为 `plugins/@作者名/插件名`。
 
 安装时可加 `--replace` 替换同一 ID 的已有程序。编译或元数据校验失败时原版本仍可使用。安装期间会执行仓库的 Cargo 构建代码和插件的元数据命令，请选择信任的来源。
 
@@ -55,6 +55,14 @@ dm restore plugins.toml
 Release 安装会选择当前平台的预编译程序，校验 SHA-256，并记录仓库和标签供后续升级。清单记录每个插件的来源、版本、已安装程序的摘要，以及 Git 提交和构建选项。恢复时按清单中记录的提交或标签安装。
 
 要在没有网络和 Rust 工具链的同平台机器上安装，先运行 `dm export --bundle dm-kit`，复制整个目录，在目标机器运行 `./dm-kit/dm install --offline dm-kit`。从 Mac 为 Linux 准备单个插件可用 `dm download --release OWNER/REPO --target x86_64-unknown-linux-gnu --output plugin-linux`。校验和管理器安装步骤见[离线安装指南](docs/install.md#离线安装)。
+
+在 Mac 上为离线 Linux 服务器准备管理器和多个 Release 插件，可运行：
+
+```sh
+dm export --bundle linux-kit --target x86_64-unknown-linux-gnu --plugin @example/log-lines
+```
+
+将示例 ID 换成实际发布的插件。把目录复制到服务器，进入目录，运行 `sha256sum -c SHA256SUMS` 和 `./dm install --offline .`。目标机保留 Release 来源，联网后仍可用 `dm update` 检查更新。
 
 ## 检查和升级
 

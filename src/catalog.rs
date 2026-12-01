@@ -102,6 +102,12 @@ fn validate_command(command: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn validate_local_command(name: &str) -> Result<()> {
+    validate_command(name)?;
+    ensure!(!is_builtin(name), "{name} 是 dm 内置命令");
+    Ok(())
+}
+
 pub fn validate_id(id: &str) -> Result<()> {
     ensure!(
         id.strip_prefix('@')
@@ -445,8 +451,7 @@ impl Catalog {
     }
 
     pub fn check_local_command(&self, id: &str, name: &str) -> Result<()> {
-        validate_command(name)?;
-        ensure!(!is_builtin(name), "{name} 是 dm 内置命令");
+        validate_local_command(name)?;
         if let Some((other, _)) = self
             .list()?
             .into_iter()
