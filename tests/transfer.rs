@@ -1304,31 +1304,64 @@ fn restore_orders_renames_and_replacements_and_applies_pure_rename_cycles() {
 }
 
 #[test]
-fn restore_explains_a_replacement_cycle_and_preserves_the_installation() {
+fn offline_restore_swaps_aliases_when_replacing_binaries() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    let source = dir.join("original");
-    let dest = dir.join("restored");
+    let source = dir.join("source");
     let call = |home: &Path, args: &[&str], ok| run(home, dir, dir, args, ok);
-    for (file, id, from, to) in [
-        ("a", "@test/a", "left", "right"),
-        ("b", "@test/b", "right", "left"),
-    ] {
-        script(&dir.join(file), &plugin(id, "1"));
-        call(&dest, &["install", file, "--as", from], true);
-        script(&dir.join(file), &plugin(id, "2"));
-        call(&source, &["install", file, "--as", to], true);
+    for (file, alias) in [("aa", "two"), ("bb", "one")] {
+        script(&dir.join(file), &plugin(&format!("@test/{file}"), "2"));
+        call(&source, &["install", file, "--as", alias], true);
     }
     call(&source, &["export", "--bundle", "kit"], true);
-    let before = call(&dest, &["list"], true);
-    let error = call(&dest, &["install", "--offline", "kit", "--replace"], false);
-    for text in ["@test/a", "@test/b", "dm rename @test/a dm-restore-temp"] {
-        assert!(error.contains(text), "{error}");
+    for (case, versions) in [
+        ("both", ["1", "1"]),
+        ("first", ["1", "2"]),
+        ("last", ["2", "1"]),
+    ] {
+        let dest = dir.join(case);
+        for ((file, alias), version) in [("aa", "one"), ("bb", "two")].into_iter().zip(versions) {
+            script(&dir.join(file), &plugin(&format!("@test/{file}"), version));
+            call(&dest, &["install", file, "--as", alias], true);
+        }
+        call(&dest, &["install", "--offline", "kit", "--replace"], true);
+        for (id, alias) in [("@test/aa", "two"), ("@test/bb", "one")] {
+            let info = call(&dest, &[alias, "--dameng-plugin-info"], true);
+            assert!(
+                info.contains(id) && info.contains("version = \"2\""),
+                "{info}"
+            );
+        }
+        call(&dest, &["install", "--offline", "kit"], true);
+        for ((id, alias), version) in [("@test/aa", "two"), ("@test/bb", "one")]
+            .into_iter()
+            .zip(versions)
+        {
+            if version == "1" {
+                call(&dest, &["rollback", id], true);
+                let info = call(&dest, &[alias, "--dameng-plugin-info"], true);
+                assert!(
+                    info.contains(id) && info.contains("version = \"1\""),
+                    "{info}"
+                );
+            }
+        }
     }
-    assert_eq!(before, call(&dest, &["list"], true));
-    call(&dest, &["rename", "@test/a", "dm-restore-temp"], true);
-    call(&dest, &["install", "--offline", "kit", "--replace"], true);
-    assert!(call(&dest, &["right", "--dameng-plugin-info"], true).contains("@test/a"));
+
+    let dest = dir.join("conflict");
+    for (file, alias) in [("aa", "one"), ("bb", "old-b"), ("cc", "two")] {
+        script(&dir.join(file), &plugin(&format!("@test/{file}"), "1"));
+        call(&dest, &["install", file, "--as", alias], true);
+    }
+    let err = call(&dest, &["install", "--offline", "kit", "--replace"], false);
+    assert!(err.contains("@test/cc"), "{err}");
+    for (file, alias) in [("aa", "one"), ("bb", "old-b"), ("cc", "two")] {
+        let info = call(&dest, &[alias, "--dameng-plugin-info"], true);
+        assert!(
+            info.contains(&format!("@test/{file}")) && info.contains("version = \"1\""),
+            "{info}"
+        );
+    }
 }
 
 #[test]

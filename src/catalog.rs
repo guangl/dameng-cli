@@ -547,20 +547,18 @@ impl Catalog {
         read_install(&self.conn, "plugins", id)
     }
 
-    // Rotate the recovery record and publish the active install in one transaction.
-    pub fn publish(&mut self, install: &Installed, save_current: bool) -> Result<Option<String>> {
-        let tx = self.conn.transaction()?;
+    // Rotate the recovery record inside the caller's catalog transaction.
+    pub fn write_install(&self, install: &Installed, save_current: bool) -> Result<Option<String>> {
         let mut obsolete = None;
         if save_current {
             let id = &install.info.id;
-            obsolete = take_previous(&tx, id)?.map(|previous| previous.executable);
-            tx.execute(
+            obsolete = take_previous(&self.conn, id)?.map(|previous| previous.executable);
+            self.conn.execute(
                 "INSERT INTO previous_plugins BY NAME SELECT * FROM plugins WHERE id=?",
                 [id],
             )?;
         }
-        install.write(&tx)?;
-        tx.commit()?;
+        install.write(&self.conn)?;
         Ok(obsolete)
     }
 
@@ -601,7 +599,7 @@ fn read_install(conn: &Connection, table: &str, id: &str) -> Result<Option<Insta
     Ok(plugin)
 }
 
-pub fn take_previous(conn: &duckdb::Transaction<'_>, id: &str) -> Result<Option<Installed>> {
+pub fn take_previous(conn: &Connection, id: &str) -> Result<Option<Installed>> {
     let previous = read_install(conn, "previous_plugins", id)?;
     conn.execute("DELETE FROM previous_plugins WHERE id=?", [id])?;
     Ok(previous)
