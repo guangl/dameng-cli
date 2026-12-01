@@ -581,16 +581,31 @@ fn search_offline_leaves_installed_list_unchanged() {
     assert!(all.contains("@guangl/upgrade-remind"));
     assert!(all.contains("dm install @guangl/sqllog2db"));
     let (matched, _) = search(&["SqL", "日志"]);
-    assert!(matched.contains("dm install --github guangl/dm-database-sqllog2db --bin sqllog2db"));
+    assert!(matched.contains("dm install @guangl/sqllog2db"));
     assert!(!matched.contains("upgrade-remind"));
     let (matched, _) = search(&["升级 参数"]);
-    assert!(matched.contains("dm install --github guangl/dm-upgrade-remind --bin upgrade-remind"));
+    assert!(matched.contains("dm install @guangl/upgrade-remind"));
     assert!(!matched.contains("sqllog2db"));
     let (missing, explanation) = search(&["升级", "日志"]);
     assert!(missing.is_empty());
     assert!(explanation.contains("dm search"));
     assert!(!dir.join("plugins.duckdb").exists());
-    assert!(call(dir, &[], true).contains("dm install @作者/插件名"));
+    assert!(!all.contains("--github"));
+    let first = call(dir, &[], true);
+    for (purpose, id) in [
+        ("SQL 日志", "@guangl/sqllog2db"),
+        ("默认参数", "@guangl/upgrade-remind"),
+    ] {
+        assert!(
+            first
+                .lines()
+                .any(|line| line.contains(purpose) && line.ends_with(&format!("dm install {id}")))
+        );
+    }
+    assert!(
+        call(dir, &["help", "install"], true)
+            .contains("dm install --github guangl/dm-database-sqllog2db")
+    );
     let output = cli(dir).arg("list").output().unwrap();
     assert!(output.status.success());
     assert_eq!(

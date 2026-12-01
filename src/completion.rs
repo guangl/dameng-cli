@@ -61,12 +61,20 @@ pub fn installed() -> Vec<CompletionCandidate> {
 }
 
 pub fn install(current: &OsStr) -> Vec<CompletionCandidate> {
-    if !current.is_empty() && !current.to_string_lossy().starts_with('@') {
-        return PathCompleter::any().complete(current);
+    let prefix = current.to_string_lossy();
+    if current.is_empty() || prefix.starts_with('@') {
+        return DIRECTORY
+            .iter()
+            .filter(|entry| entry.id.starts_with(prefix.as_ref()))
+            .map(|entry| CompletionCandidate::new(entry.id))
+            .collect();
     }
-    DIRECTORY
-        .iter()
-        .filter(|entry| entry.id.starts_with(current.to_string_lossy().as_ref()))
-        .map(|entry| CompletionCandidate::new(entry.id))
-        .collect()
+    let mut candidates = PathCompleter::any().complete(current);
+    for entry in DIRECTORY {
+        let name = entry.short_name();
+        if name.starts_with(prefix.as_ref()) && !candidates.iter().any(|c| c.get_value() == name) {
+            candidates.push(CompletionCandidate::new(name));
+        }
+    }
+    candidates
 }

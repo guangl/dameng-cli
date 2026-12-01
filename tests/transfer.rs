@@ -140,10 +140,14 @@ fn install_hints_respect_plugin_source_and_metadata() {
     let id = "@guangl/sqllog2db";
     let code = plugin(id, "1");
     let call = |args: &[&str]| run(&home, dir, dir, args, true);
-    script(&dir.join("sample"), &code);
-    let local = call(&["--home", "home", "install", "sample", "--as", "log"]);
+    script(&dir.join("sqllog2db"), &code);
+    let local = call(&["--home", "home", "install", "sqllog2db", "--as", "log"]);
     assert!(local.contains("dm --home 'home' show log"));
     assert!(!local.contains("--help"));
+    let search = call(&["--home", "home", "search", "日志"]);
+    assert!(search.contains("dm --home 'home' log --help"));
+    assert!(!search.contains(" install "));
+    fs::remove_file(dir.join("sqllog2db")).unwrap();
 
     mirror_releases(dir);
     let curl = dir.join("curl");
@@ -163,11 +167,18 @@ fn install_hints_respect_plugin_source_and_metadata() {
         fs::write(dir.join("latest"), metadata.to_string()).unwrap();
     };
     publish(&code);
-    assert!(call(&["install", id, "--replace"]).contains("dm log --help"));
+    assert!(call(&["install", "sqllog2db", "--replace"]).contains("dm log --help"));
     publish(&(code + "echo 'example = \"report --last 10\"'\n"));
     let declared = call(&["install", id, "--replace"]);
     assert!(declared.contains("dm log report --last 10"));
     assert!(!declared.contains("--help"));
+
+    call(&["rename", id, "--reset"]);
+    script(&dir.join("other"), &plugin("@other/sqllog2db", "1"));
+    call(&["install", "other"]);
+    let conflict = call(&["search", "日志"]);
+    assert!(conflict.contains("重名") && conflict.contains("dm show @guangl/sqllog2db"));
+    assert!(!conflict.contains("--help"));
 }
 
 #[test]
@@ -1422,6 +1433,7 @@ fn completion_uses_active_home_and_never_changes_the_catalog() {
         String::from_utf8(out.stdout).unwrap()
     };
     assert!(complete(&["install", "@guangl/sq"]).contains("@guangl/sqllog2db"));
+    assert!(complete(&["install", "sq"]).contains("sqllog2db"));
     assert!(complete(&["remove", "sq"]).is_empty());
     assert!(!other.exists());
     script(&dir.join("candidate"), &plugin("@test/sql", "1"));

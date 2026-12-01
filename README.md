@@ -2,7 +2,7 @@
 
 [文档首页](https://guangl.github.io/dm-cli/) · [更新日志](CHANGELOG.md) · [版本发布](https://github.com/guangl/dm-cli/releases)
 
-`dm` 管理独立编译的 Rust 插件程序，初始列表为空。从 [GitHub Releases](https://github.com/guangl/dm-cli/releases/latest) 下载管理器，或在本仓库运行 `cargo install --path . --locked`。安装后，在任意目录运行 `dm` 即可查看每个插件的运行命令和用途。运行 `dm list` 可查看完整 ID、版本和来源。按名称安装使用 `@作者/插件名`。`show`、`upgrade`、`rollback`、`rename`、`remove` 都接受本机执行名，重名时用完整 ID 选择插件。
+`dm` 管理独立编译的 Rust 插件程序，初始列表为空。从 [GitHub Releases](https://github.com/guangl/dm-cli/releases/latest) 下载管理器，或在本仓库运行 `cargo install --path . --locked`。安装后，在任意目录运行 `dm` 即可查看每个插件的运行命令和用途。运行 `dm list` 可查看完整 ID、版本和来源。目录中的插件可以直接按短名安装，例如 `dm install sqllog2db`，也支持完整 ID `@作者/插件名`。`show`、`upgrade`、`rollback`、`rename`、`remove` 都接受本机执行名，重名时用完整 ID 选择插件。
 
 | 使用场景 | 文档 |
 | --- | --- |
@@ -20,11 +20,11 @@
 source <(DM_COMPLETE=zsh dm)
 ```
 
-输入 `dm install ` 后按 Tab 可选目录中的完整插件 ID。输入 `dm `、`dm rollback ` 或 `dm rename ` 后按 Tab 可选本机执行名，包括自己设置的别名。
+输入 `dm install ` 后按 Tab 可选目录中的完整插件 ID，输入短名前缀也可补全。输入 `dm `、`dm rollback ` 或 `dm rename ` 后按 Tab 可选本机执行名，包括自己设置的别名。
 
 ## 安装插件
 
-第一次使用可以运行 `dm search` 查看插件目录，或用 `dm search 日志`、`dm search 升级 参数` 按用途查找。搜索使用随管理器发布的本地目录，结果中列出完整 ID 的 Release 安装命令，以及需要 Git 和 Cargo 的源码安装方式。
+第一次使用可以运行 `dm search` 查看插件目录，或用 `dm search 日志`、`dm search 升级 参数` 按用途查找。搜索使用随管理器发布的本地目录，未安装的条目显示 Release 安装命令，已安装的条目显示本机执行名和帮助命令。直接输入 `dm` 也能看到首个插件的安装示例。源码安装示例见 `dm help install`。
 
 **从 GitHub 源码安装**需要 GitHub 仓库包含可由 Cargo 安装的 Rust 二进制 crate，以及本机 Rust 工具链。把下面的 `OWNER/REPO` 换成插件仓库，也支持完整的 GitHub HTTPS 地址。
 

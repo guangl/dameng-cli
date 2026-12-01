@@ -341,6 +341,13 @@ impl Catalog {
         Ok(Self { conn, _lock: lock })
     }
 
+    pub fn list_if_present(dir: &Path) -> Result<Vec<(PluginInfo, String)>> {
+        if dir.join(DATABASE).try_exists()? || dir.join("catalog-v2.toml").try_exists()? {
+            return Self::read(dir)?.list();
+        }
+        Ok(Vec::new())
+    }
+
     // Existing catalogs can be queried alongside other read-only DuckDB clients.
     pub fn read(dir: &Path) -> Result<Self> {
         if dir.join(DATABASE).try_exists()? {

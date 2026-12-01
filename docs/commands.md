@@ -14,9 +14,9 @@ title: dm 命令与参数
 | `dm run <命令名或完整 ID> [参数...]` | 按命令名或完整 ID 执行。两种写法都会检查该插件的本地执行名是否唯一。 |
 | `dm rename <执行名或完整 ID> <新命令名>`、`dm rename <执行名或完整 ID> --reset` | 设置本地执行名，或恢复当前版本声明的命令名。 |
 | `dm list` | 列出已安装的插件，显示 ID、来源类别、版本、名称、说明和执行命令。 |
-| `dm search [关键词 ...]` | 在随管理器发布的插件目录中按用途、ID、仓库名或关键词搜索，多个词须全部匹配。省略关键词列出全部条目，每条提供按完整 ID 安装 Release 及从源码编译的命令。可离线查询。 |
+| `dm search [关键词 ...]` | 在随管理器发布的插件目录中按用途、ID、仓库名或关键词搜索，多个词须全部匹配。省略关键词列出全部条目，未安装时显示安装命令，已安装时显示本机帮助命令。执行名冲突时提示用完整 ID 查看详情。可离线查询。 |
 | `dm show <执行名或完整 ID> [--format toml\|json]` | 输出插件身份、安装来源及已声明的配置和钩子。默认格式为 TOML。 |
-| `dm install @作者名/插件名 [--as 命令名] [--replace]` | 安装对应 GitHub 仓库的最新 Release 并核对插件 ID。默认仓库为 `作者名/插件名`，`@guangl/upgrade-remind` 和 `@guangl/sqllog2db` 分别对应 `guangl/dm-upgrade-remind` 和 `guangl/dm-database-sqllog2db`。 |
+| `dm install <短名或完整 ID> [--as 命令名] [--replace]` | 例：`dm install sqllog2db`。同名本地文件优先，目录短名重名时须指定完整 ID。安装对应 GitHub 仓库的最新 Release 并核对插件 ID。默认仓库为 `作者名/插件名`，`@guangl/upgrade-remind` 和 `@guangl/sqllog2db` 分别对应 `guangl/dm-upgrade-remind` 和 `guangl/dm-database-sqllog2db`。 |
 | `dm install <FILE> [--replace]` | 复制当前平台的插件可执行文件，调用其元数据入口，并以插件返回的 ID 登记。 |
 | `dm install --github <OWNER/REPO> [--rev COMMIT] [--package PACKAGE] [--bin BIN] [--replace]` | 通过 Cargo 从 GitHub 编译并安装一个插件。 |
 | `dm install --release OWNER/REPO [--replace]` | 从公开仓库最新 Release 安装当前平台的插件，使用系统 curl。|
@@ -43,7 +43,7 @@ Release 安装和下载优先匹配目标三元组。仅在 `aarch64-unknown-lin
 | 全局 | `--log-level <LEVEL>` | 仅对本次命令覆盖配置中的文件日志级别，支持 `off`、`error`、`warn`、`info`、`debug`、`trace`。 |
 | 顶层及管理子命令 | `-h, --help` | 显示当前命令的用法并退出。 |
 | 顶层 | `-V, --version` | 显示管理器版本。插件版本用 `show <执行名或完整 ID>` 查看。 |
-| `install` | `<FILE>`、`--github <仓库>`、`--release <仓库>`、`--offline <目录>` | 四种来源选择一种。`FILE` 是本地文件路径；仓库接受 `OWNER/REPO`、GitHub HTTPS 地址及其 `.git` 形式。 |
+| `install` | `<文件路径、短名或完整 ID>`、`--github <仓库>`、`--release <仓库>`、`--offline <目录>` | 四种来源选择一种。仓库接受 `OWNER/REPO`、GitHub HTTPS 地址及其 `.git` 形式。 |
 | GitHub 安装 | `--rev <COMMIT>` | 固定到指定提交，建议使用完整 SHA。省略则跟踪默认分支的 HEAD。 |
 | GitHub 安装 | `--package <PACKAGE>` | 指定 Cargo 工作区中的包名，取自该包的 `Cargo.toml`。 |
 | GitHub 安装 | `--bin <BIN>` | 指定 Cargo 二进制目标名，适用于一个包提供多个程序。最终需要选出一个程序。 |

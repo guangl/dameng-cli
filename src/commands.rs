@@ -157,9 +157,10 @@ pub async fn execute(
                     .await;
             }
             let requested_id = file
-                .as_ref()
-                .and_then(|path| path.to_str())
-                .filter(|value| value.starts_with('@') && value.contains('/'));
+                .as_deref()
+                .map(discovery::install_id)
+                .transpose()?
+                .flatten();
             let (mut candidate, origin) = if let Some(id) = requested_id {
                 let repo = release::repo_for_id(id)?;
                 let (candidate, origin) =
@@ -196,7 +197,7 @@ pub async fn execute(
                 let input = file.context("需要插件文件或 --github")?;
                 let file = input.canonicalize().with_context(|| {
                     format!(
-                        "无法打开本地文件 {}。按名称安装请使用 @作者/插件名",
+                        "无法打开本地文件 {}。用 dm search 查看可安装的插件",
                         input.display()
                     )
                 })?;
@@ -220,7 +221,10 @@ pub async fn execute(
             log::info!("已移除 {id}");
             println!("已移除 {id}");
         }
-        Action::Search { keywords } => discovery::search(&keywords),
+        Action::Search { keywords } => {
+            let items = Catalog::list_if_present(&config.data)?;
+            discovery::search(&keywords, &items, &install::command_prefix(home.as_deref()));
+        }
         Action::List => {
             use std::io::{self, IsTerminal};
             let items = blocking(move || Catalog::read(&config.data)?.list()).await?;

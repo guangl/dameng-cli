@@ -1,3 +1,7 @@
+use crate::catalog::{PluginInfo, is_builtin};
+use anyhow::{Result, bail};
+use std::path::Path;
+
 pub struct DirectoryEntry {
     pub id: &'static str,
     pub repo: &'static str,
@@ -37,53 +41,127 @@ pub fn default_example(id: &str, source: &str) -> Option<&'static str> {
 }
 
 impl DirectoryEntry {
-    fn install_command(&self, prefix: &str) -> String {
-        format!("{prefix} install --github {} --bin {}", self.repo, self.bin)
+    pub fn short_name(&self) -> &str {
+        self.id.split_once('/').unwrap().1
+    }
+}
+
+pub fn source_install_help() -> String {
+    let mut help = String::from("从源码安装（需要 Git 和 Cargo）：");
+    for plugin in DIRECTORY {
+        help.push_str(&format!(
+            "\n  dm install --github {} --bin {}",
+            plugin.repo, plugin.bin
+        ));
+    }
+    help
+}
+
+fn match_short_name(directory: &[DirectoryEntry], name: &str) -> Result<Option<&'static str>> {
+    let ids: Vec<_> = directory
+        .iter()
+        .filter(|p| p.short_name() == name)
+        .map(|p| p.id)
+        .collect();
+    match ids.as_slice() {
+        [] => Ok(None),
+        [id] => Ok(Some(*id)),
+        _ => bail!("插件短名 {name} 重名，请使用完整 ID：{}", ids.join("、")),
+    }
+}
+
+pub fn install_id(path: &Path) -> Result<Option<&str>> {
+    let Some(value) = path.to_str() else {
+        return Ok(None);
+    };
+    if value.starts_with('@') && value.contains('/') {
+        return Ok(Some(value));
+    }
+    if path.file_name() != Some(path.as_os_str()) {
+        return Ok(None);
+    }
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => match_short_name(DIRECTORY, value),
+        Ok(_) => Ok(None),
+        Err(e) => Err(e.into()),
     }
 }
 
 pub fn print_first_install(prefix: &str) {
-    println!("还没有安装插件。运行 {prefix} search 查看插件目录，按完整 ID 安装：");
-    println!("  {prefix} install @作者/插件名");
+    println!("还没有安装插件。按用途选择一个：");
+    for plugin in DIRECTORY {
+        println!("{}\t{prefix} install {}", plugin.description, plugin.id);
+    }
 }
 
 pub fn print_getting_started() {
     eprintln!("还没有安装插件。运行 dm search 查看插件目录。");
 }
 
-pub fn search(keywords: &[String]) {
+pub fn search(keywords: &[String], installed: &[(PluginInfo, String)], prefix: &str) {
     let query = keywords.join(" ").to_lowercase();
-    let mut found = false;
-    for plugin in DIRECTORY {
-        let searchable = format!(
-            "{} {} {} {}",
-            plugin.id, plugin.repo, plugin.description, plugin.keywords
-        )
-        .to_lowercase();
-        if query
-            .split_whitespace()
-            .all(|term| searchable.contains(term))
-        {
-            if !found {
-                println!("安装 Release（需有兼容包）\t用途\t从源码安装（需要 Git 和 Cargo）");
-                found = true;
-            }
-            println!(
-                "dm install {}\t{}\t{}",
-                plugin.id,
-                plugin.description,
-                plugin.install_command("dm")
-            );
-        }
+    let mut matches = DIRECTORY
+        .iter()
+        .filter(|plugin| {
+            let searchable = format!(
+                "{} {} {} {}",
+                plugin.id, plugin.repo, plugin.description, plugin.keywords
+            )
+            .to_lowercase();
+            query
+                .split_whitespace()
+                .all(|term| searchable.contains(term))
+        })
+        .peekable();
+    if matches.peek().is_none() {
+        eprintln!("插件目录中没有匹配的插件。运行 {prefix} search 查看全部条目。");
+        return;
     }
-    if !found {
-        eprintln!("插件目录中没有匹配的插件。运行 dm search 查看全部条目。");
+
+    println!("用途\t下一步");
+    for plugin in matches {
+        let description = plugin.description;
+        let Some((info, _)) = installed.iter().find(|(p, _)| p.id == plugin.id) else {
+            println!("{description}\t{prefix} install {}", plugin.id);
+            continue;
+        };
+        let name = info.command_name();
+        if is_builtin(name)
+            || installed
+                .iter()
+                .any(|(p, _)| p.id != info.id && p.command_name() == name)
+        {
+            println!(
+                "{description}（执行名 {name} 重名）\t{prefix} show {}",
+                info.id
+            );
+        } else {
+            println!("{description}\t{prefix} {name} --help");
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::default_example;
+
+    #[test]
+    fn ambiguous_short_name_lists_full_ids() {
+        let directory = [
+            super::DirectoryEntry {
+                id: "@first/tool",
+                ..super::DIRECTORY[0]
+            },
+            super::DirectoryEntry {
+                id: "@second/tool",
+                ..super::DIRECTORY[0]
+            },
+        ];
+        let error = super::match_short_name(&directory, "tool")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("@first/tool") && error.contains("@second/tool"));
+    }
 
     #[test]
     fn known_examples_match_both_id_and_repository_including_pinned_sources() {

@@ -68,11 +68,11 @@ pub enum Action {
         #[arg(long, value_enum, default_value = "toml", conflicts_with = "path")]
         format: InfoFormat,
     },
-    /// 安装本地可执行文件，或从 GitHub 编译安装
-    #[command(group(clap::ArgGroup::new("input").required(true).args(["file","github","release","offline"])))]
+    /// 从插件目录、本地文件、GitHub 或离线包安装
+    #[command(after_help = crate::discovery::source_install_help(), group(clap::ArgGroup::new("input").required(true).args(["file","github","release","offline"])))]
     Install {
-        /// 本地插件程序路径或 @作者名/插件名（GitHub Release）
-        #[arg(value_name = "FILE_OR_ID", add = ArgValueCompleter::new(completion::install))]
+        /// 本地文件路径、目录短名或 @作者名/插件名（同名本地文件优先于短名）
+        #[arg(value_name = "FILE_OR_PLUGIN", add = ArgValueCompleter::new(completion::install))]
         file: Option<PathBuf>,
         /// GitHub 仓库 OWNER/REPO 或 HTTPS 地址
         #[arg(long)]
