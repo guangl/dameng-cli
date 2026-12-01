@@ -330,6 +330,17 @@ impl Catalog {
         Ok(Self { conn, _lock: lock })
     }
 
+    // Tab completion must never create or migrate a catalog, or wait for a writer.
+    pub fn for_completion(dir: &Path) -> Result<Self> {
+        let lock = File::open(dir.join("catalog.lock"))?;
+        lock.try_lock_shared()?;
+        let config = duckdb::Config::default()
+            .threads(1)?
+            .access_mode(duckdb::AccessMode::ReadOnly)?;
+        let conn = Connection::open_with_flags(dir.join(DATABASE), config)?;
+        Ok(Self { conn, _lock: lock })
+    }
+
     // Existing catalogs can be queried alongside other read-only DuckDB clients.
     pub fn read(dir: &Path) -> Result<Self> {
         if dir.join(DATABASE).try_exists()? {
@@ -492,10 +503,15 @@ impl Catalog {
         Ok(())
     }
 
-    pub fn rename_command(&self, id: &str, name: Option<&str>) -> Result<String> {
-        let mut plugin = self
-            .installed(id)?
-            .with_context(|| format!("找不到已安装的插件 {id}"))?;
+    pub fn rename_command(
+        &self,
+        data: &Path,
+        selector: &str,
+        name: Option<&str>,
+    ) -> Result<String> {
+        let mut plugin = self.select_installed(selector)?;
+        let id = &plugin.info.id;
+        let _lock = crate::hooks::lock(data, id)?;
         if let Some(name) = name {
             self.check_local_command(id, name)?;
         }

@@ -302,12 +302,11 @@ impl Candidate {
     }
 }
 
-pub fn rollback(config: &Config, id: &str) -> Result<()> {
-    let _lock = hooks::lock(&config.data, id)?;
+pub fn rollback(config: &Config, selector: &str) -> Result<()> {
     let mut db = Catalog::open(&config.data)?;
-    let current = db
-        .installed(id)?
-        .with_context(|| format!("找不到插件 {id}"))?;
+    let current = db.select_installed(selector)?;
+    let id = &current.info.id;
+    let _lock = hooks::lock(&config.data, id)?;
     let tx = db.conn.transaction()?;
     let mut previous = crate::catalog::take_previous(&tx, id)?
         .with_context(|| format!("{id} 没有可回退的上一版程序"))?;

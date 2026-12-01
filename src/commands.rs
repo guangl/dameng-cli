@@ -41,10 +41,13 @@ pub async fn execute(
             dispatch::run(&config, name, args, home.as_deref())?;
         }
         Action::Run { command, args } => dispatch::run(&config, &command, &args, home.as_deref())?,
-        Action::Rename { id, name, .. } => {
+        Action::Rename { selector, name, .. } => {
             let command = blocking(move || {
-                let _lock = crate::hooks::lock(&config.data, &id)?;
-                Catalog::open(&config.data)?.rename_command(&id, name.as_deref())
+                Catalog::open(&config.data)?.rename_command(
+                    &config.data,
+                    &selector,
+                    name.as_deref(),
+                )
             })
             .await?;
             println!("{command}");
@@ -109,6 +112,23 @@ pub async fn execute(
             target,
             output,
         } => {
+            let repo = if repo.starts_with('@') || !repo.contains('/') {
+                let db = Catalog::read(&config.data)?;
+                let installed = if repo.starts_with('@') {
+                    db.installed(&repo)?
+                } else {
+                    Some(db.select_installed(&repo)?)
+                };
+                match installed {
+                    Some(plugin) if plugin.origin.source.starts_with("https://github.com/") => {
+                        plugin.origin.source.split('@').next().unwrap().to_owned()
+                    }
+                    Some(plugin) => release::repo_for_id(&plugin.info.id)?.to_owned(),
+                    None => release::repo_for_id(&repo)?.to_owned(),
+                }
+            } else {
+                repo
+            };
             let tmp = tempfile::NamedTempFile::new_in(transfer::parent(&output))?;
             release::lookup(&repo, None)
                 .await?
@@ -173,7 +193,13 @@ pub async fn execute(
                     },
                 )
             } else {
-                let file = file.context("需要插件文件或 --github")?.canonicalize()?;
+                let input = file.context("需要插件文件或 --github")?;
+                let file = input.canonicalize().with_context(|| {
+                    format!(
+                        "无法打开本地文件 {}。按名称安装请使用 @作者/插件名",
+                        input.display()
+                    )
+                })?;
                 (
                     install::Candidate::prepare(&config.plugins, &file).await?,
                     Source::file(&file)?,
@@ -186,7 +212,9 @@ pub async fn execute(
             println!("已安装 {}", info.id);
             install::print_example(&config, &info, home.as_deref());
         }
-        Action::Rollback { id } => blocking(move || install::rollback(&config, &id)).await?,
+        Action::Rollback { selector } => {
+            blocking(move || install::rollback(&config, &selector)).await?
+        }
         Action::Remove { selector } => {
             let id = install::remove(&config, &selector).await?;
             log::info!("已移除 {id}");

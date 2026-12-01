@@ -164,16 +164,23 @@ fn merge_indices(
         .collect())
 }
 
+enum Outcome {
+    Detail(String),
+    Current(String),
+    Pinned(String),
+    Ahead(String),
+}
+
 async fn process_plugin(
     config: &Config,
     plugin: &Installed,
     operation: Operation,
     refreshed: Option<Result<SourceIndex>>,
-) -> Result<String> {
+) -> Result<Outcome> {
     let source = &plugin.origin.source;
     let github = source.starts_with("https://github.com/");
     if let Some(rev) = pinned(plugin) {
-        return Ok(format!("固定提交 {rev}"));
+        return Ok(Outcome::Pinned(format!("固定提交 {rev}")));
     }
     let refreshed = refreshed.transpose()?;
     let index = refreshed
@@ -184,17 +191,17 @@ async fn process_plugin(
     let apply = matches!(operation, Operation::Upgrade { dry_run: false });
     if let Some(tag) = &plugin.origin.release_tag {
         if latest == tag {
-            return Ok(format!("已是最新 Release {tag}"));
+            return Ok(Outcome::Current(format!("已是最新 Release {tag}")));
         }
         if !apply {
-            return Ok(format!("可升级 Release {tag} → {latest}"));
+            return Ok(Outcome::Detail(format!("可升级 Release {tag} → {latest}")));
         }
         let (candidate, origin) =
             release::prepare(&config.plugins, source, Some(latest), None).await?;
         candidate
             .publish(config, origin, install::Publish::Upgrade(plugin.clone()))
             .await?;
-        return Ok(format!("已升级 Release {tag} → {latest}"));
+        return Ok(Outcome::Detail(format!("已升级 Release {tag} → {latest}")));
     }
     if github {
         ensure!(
@@ -207,11 +214,11 @@ async fn process_plugin(
             .as_ref()
             .is_some_and(|b| &b.revision == latest)
         {
-            return Ok("已是最新提交".into());
+            return Ok(Outcome::Current("已是最新提交".into()));
         }
         let short = &latest[..12];
         if !apply {
-            return Ok(format!("可升级到提交 {short}"));
+            return Ok(Outcome::Detail(format!("可升级到提交 {short}")));
         }
         let build = GitBuild {
             revision: latest.clone(),
@@ -229,17 +236,19 @@ async fn process_plugin(
                 install::Publish::Upgrade(plugin.clone()),
             )
             .await?;
-        return Ok(format!("已升级到提交 {short}"));
+        return Ok(Outcome::Detail(format!("已升级到提交 {short}")));
     }
 
     let old = &plugin.info.version;
     if latest == old {
-        return Ok(format!("已是最新版本 {old}"));
+        return Ok(Outcome::Current(format!("已是最新版本 {old}")));
     }
     match version(latest)?.cmp_precedence(&version(old)?) {
-        Ordering::Less => Ok(format!("已安装 {old}，来源版本 {latest} 较旧")),
-        Ordering::Equal => Ok(format!("已是最新版本 {old}")),
-        Ordering::Greater if !apply => Ok(format!("可升级 {old} → {latest}")),
+        Ordering::Less => Ok(Outcome::Ahead(format!(
+            "已安装 {old}，来源版本 {latest} 较旧"
+        ))),
+        Ordering::Equal => Ok(Outcome::Current(format!("已是最新版本 {old}"))),
+        Ordering::Greater if !apply => Ok(Outcome::Detail(format!("可升级 {old} → {latest}"))),
         Ordering::Greater => {
             let candidate = install::Candidate::prepare(&config.plugins, Path::new(source)).await?;
             ensure!(
@@ -253,13 +262,14 @@ async fn process_plugin(
                     install::Publish::Upgrade(plugin.clone()),
                 )
                 .await?;
-            Ok(format!("已升级 {old} → {latest}"))
+            Ok(Outcome::Detail(format!("已升级 {old} → {latest}")))
         }
     }
 }
 
 pub async fn process(config: &Config, ids: Vec<String>, operation: Operation) -> Result<()> {
     let data = config.data.clone();
+    let summarize = ids.is_empty() && matches!(operation, Operation::Upgrade { dry_run: true });
     let selected = blocking(move || {
         let db = Catalog::read(&data)?;
         if ids.is_empty() {
@@ -277,12 +287,23 @@ pub async fn process(config: &Config, ids: Vec<String>, operation: Operation) ->
     let mut refreshed =
         refresh_indices(config, &selected, matches!(operation, Operation::Update)).await?;
     let mut failed = 0;
+    let (mut current, mut pinned, mut ahead) = (0, 0, 0);
     for plugin in &selected {
         let name = &plugin.info.id;
         match process_plugin(config, plugin, operation, refreshed.remove(name.as_str())).await {
             Ok(result) => {
-                println!("{name}  {result}");
-                log::info!("{name} {result}");
+                let (message, count) = match result {
+                    Outcome::Detail(message) => (message, None),
+                    Outcome::Current(message) => (message, Some(&mut current)),
+                    Outcome::Pinned(message) => (message, Some(&mut pinned)),
+                    Outcome::Ahead(message) => (message, Some(&mut ahead)),
+                };
+                if let Some(count) = count.filter(|_| summarize) {
+                    *count += 1;
+                } else {
+                    println!("{name}  {message}");
+                }
+                log::info!("{name} {message}");
             }
             Err(e) => {
                 failed += 1;
@@ -290,6 +311,18 @@ pub async fn process(config: &Config, ids: Vec<String>, operation: Operation) ->
                 log::error!("{name} {e:#}");
             }
         }
+    }
+    let summary: Vec<_> = [
+        (current, "已是最新"),
+        (pinned, "固定提交"),
+        (ahead, "高于来源版本"),
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(count, status)| format!("{count} 个{status}"))
+    .collect();
+    if !summary.is_empty() {
+        println!("{}", summary.join("，"));
     }
     ensure!(failed == 0, "{failed} 个插件处理失败");
     match operation {

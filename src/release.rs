@@ -17,7 +17,7 @@ pub const TARGET: &str = env!("DM_TARGET");
 
 pub fn repo_for_id(id: &str) -> Result<&str> {
     crate::catalog::validate_id(id)?;
-    Ok(crate::discovery::FEATURED
+    Ok(crate::discovery::DIRECTORY
         .iter()
         .find(|plugin| plugin.id == id)
         .map_or(&id[1..], |plugin| plugin.repo))

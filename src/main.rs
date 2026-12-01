@@ -1,6 +1,7 @@
 mod catalog;
 mod cli;
 mod commands;
+mod completion;
 mod config;
 mod discovery;
 mod dispatch;
@@ -28,6 +29,9 @@ async fn blocking<T: Send + 'static>(
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
+    clap_complete::CompleteEnv::with_factory(Cli::command)
+        .var("DM_COMPLETE")
+        .complete();
     let matches = Cli::command().get_matches();
     let name = matches.subcommand_name().unwrap_or("list");
     let cli = Cli::from_arg_matches(&matches)?;

@@ -2,7 +2,7 @@
 
 [文档首页](https://guangl.github.io/dm-cli/) · [版本发布](https://github.com/guangl/dm-cli/releases)
 
-`dm` 管理独立编译的 Rust 插件程序，初始列表为空。从 [GitHub Releases](https://github.com/guangl/dm-cli/releases/latest) 下载管理器，或在本仓库运行 `cargo install --path . --locked`。安装后，在任意目录运行 `dm` 即可查看每个插件的运行命令和用途。运行 `dm list` 可查看完整 ID、版本和来源。`show`、`upgrade`、`remove` 都接受本机执行名，重名时用完整 ID 选择插件。
+`dm` 管理独立编译的 Rust 插件程序，初始列表为空。从 [GitHub Releases](https://github.com/guangl/dm-cli/releases/latest) 下载管理器，或在本仓库运行 `cargo install --path . --locked`。安装后，在任意目录运行 `dm` 即可查看每个插件的运行命令和用途。运行 `dm list` 可查看完整 ID、版本和来源。按名称安装使用 `@作者/插件名`。`show`、`upgrade`、`rollback`、`rename`、`remove` 都接受本机执行名，重名时用完整 ID 选择插件。
 
 | 使用场景 | 文档 |
 | --- | --- |
@@ -12,9 +12,19 @@
 | 为独立 Rust 插件编写使用说明 | [log-levels 命令与参数示例](examples/log-levels/README.md) |
 | 建立 GitHub 仓库、验证 PR、发布二进制和升级 | [GitHub 仓库与发布流程](docs/github.md) |
 
+## zsh 补全
+
+在 zsh 已运行 `compinit` 后加载补全。要在新终端中使用，可将这一行放进 `~/.zshrc` 的补全初始化之后。
+
+```zsh
+source <(DM_COMPLETE=zsh dm)
+```
+
+输入 `dm install ` 后按 Tab 可选目录中的完整插件 ID。输入 `dm `、`dm rollback ` 或 `dm rename ` 后按 Tab 可选本机执行名，包括自己设置的别名。
+
 ## 安装插件
 
-第一次使用可以运行 `dm search` 查看精选插件，或用 `dm search 日志`、`dm search 升级 参数` 按用途查找。搜索使用随管理器发布的本地目录，结果中列出源码安装命令。
+第一次使用可以运行 `dm search` 查看插件目录，或用 `dm search 日志`、`dm search 升级 参数` 按用途查找。搜索使用随管理器发布的本地目录，结果中列出完整 ID 的 Release 安装命令，以及需要 Git 和 Cargo 的源码安装方式。
 
 **从 GitHub 源码安装**需要 GitHub 仓库包含可由 Cargo 安装的 Rust 二进制 crate，以及本机 Rust 工具链。把下面的 `OWNER/REPO` 换成插件仓库，也支持完整的 GitHub HTTPS 地址。
 

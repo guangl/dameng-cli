@@ -99,7 +99,7 @@ fn install_binary_and_manage_lifecycle() {
             .arg(&binary),
     );
     // The prior update indexed 1.0. A dry run uses that snapshot until update refreshes it.
-    assert!(call(dir, &["upgrade", "-n"], true).contains("已是最新版本 1.0"));
+    assert!(call(dir, &["upgrade", "-n"], true).contains("1 个已是最新"));
     call(dir, &["update", "@guangl/log-levels"], false);
     assert!(call(dir, &["update"], true).contains("1.0 → 2.0"));
     assert!(call(dir, &["upgrade", "-n", "@guangl/log-levels"], true).contains("1.0 → 2.0"));
@@ -117,7 +117,7 @@ fn install_binary_and_manage_lifecycle() {
     call(dir, &["install", path, "--replace"], false);
     fs::remove_file(&binary).unwrap();
     // A fresh index survives process restarts even when the original file moves.
-    assert!(call(dir, &["upgrade", "-n"], true).contains("已是最新版本 2.0"));
+    assert!(call(dir, &["upgrade", "-n"], true).contains("1 个已是最新"));
     duckdb::Connection::open(dir.join("plugins.duckdb"))
         .unwrap()
         .execute(
@@ -579,7 +579,7 @@ fn search_offline_leaves_installed_list_unchanged() {
     };
     let (all, _) = search(&[]);
     assert!(all.contains("@guangl/upgrade-remind"));
-    assert!(all.contains("@guangl/sqllog2db"));
+    assert!(all.contains("dm install @guangl/sqllog2db"));
     let (matched, _) = search(&["SqL", "日志"]);
     assert!(matched.contains("dm install --github guangl/dm-database-sqllog2db --bin sqllog2db"));
     assert!(!matched.contains("upgrade-remind"));
@@ -590,7 +590,7 @@ fn search_offline_leaves_installed_list_unchanged() {
     assert!(missing.is_empty());
     assert!(explanation.contains("dm search"));
     assert!(!dir.join("plugins.duckdb").exists());
-    assert!(call(dir, &[], true).contains("dm install --github"));
+    assert!(call(dir, &[], true).contains("dm install @作者/插件名"));
     let output = cli(dir).arg("list").output().unwrap();
     assert!(output.status.success());
     assert_eq!(

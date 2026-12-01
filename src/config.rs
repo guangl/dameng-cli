@@ -83,11 +83,16 @@ fn read_or_create(path: &Path, default: &str) -> Result<String> {
 
 impl Config {
     pub fn load(explicit: Option<PathBuf>) -> Result<Self> {
-        Self::from_environment(explicit, |key| env::var_os(key).map(PathBuf::from))
+        Self::from_environment(explicit, true, |key| env::var_os(key).map(PathBuf::from))
+    }
+
+    pub fn for_completion(explicit: Option<PathBuf>) -> Result<Self> {
+        Self::from_environment(explicit, false, |key| env::var_os(key).map(PathBuf::from))
     }
 
     fn from_environment(
         explicit: Option<PathBuf>,
+        create: bool,
         env_path: impl Fn(&str) -> Option<PathBuf>,
     ) -> Result<Self> {
         let home = || {
@@ -118,13 +123,23 @@ impl Config {
                 (current, false)
             }
         };
-        fs::create_dir_all(&directory)
-            .with_context(|| format!("无法创建 {}", directory.display()))?;
-        let directory = fs::canonicalize(directory)?;
+        let directory = if create {
+            fs::create_dir_all(&directory)
+                .with_context(|| format!("无法创建 {}", directory.display()))?;
+            fs::canonicalize(directory)?
+        } else {
+            std::path::absolute(directory)?
+        };
         let path = directory.join("config.toml");
         let default = if legacy { LEGACY_DEFAULT } else { XDG_DEFAULT };
-        let content = read_or_create(&path, default)
-            .with_context(|| format!("无法读取 {}", path.display()))?;
+        let content = if create {
+            read_or_create(&path, default)
+                .with_context(|| format!("无法读取 {}", path.display()))?
+        } else if config_exists(&path)? {
+            fs::read_to_string(&path)?
+        } else {
+            default.to_owned()
+        };
         let settings: Settings =
             toml::from_str(&content).with_context(|| format!("无法解析 {}", path.display()))?;
         let resolve = |value: PathBuf| -> Result<PathBuf> {
@@ -183,7 +198,7 @@ mod tests {
     use super::*;
 
     fn load(explicit: Option<PathBuf>, vars: &[(&str, &Path)]) -> Result<Config> {
-        Config::from_environment(explicit, |name| {
+        Config::from_environment(explicit, true, |name| {
             vars.iter()
                 .find(|(key, _)| *key == name)
                 .map(|(_, path)| path.to_path_buf())
