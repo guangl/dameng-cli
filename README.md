@@ -2,6 +2,12 @@
 
 `dm-cli` 提供内置插件目录，并管理独立编译的 Rust 插件程序。运行 `cargo install --path . --locked` 安装管理器，安装后，在任意目录运行 `dm-cli` 即可查看插件列表。
 
+| 使用场景 | 文档 |
+| --- | --- |
+| 查找命令、参数、默认行为和退出码 | [dm-cli 命令参考](docs/commands.md) |
+| 为独立 Rust 插件编写使用说明 | [log-levels 命令与参数示例](examples/log-levels/README.md) |
+| 建立 GitHub 仓库、验证 PR、发布二进制和升级 | [GitHub 仓库与发布流程](docs/github.md) |
+
 ## 安装插件
 
 **从 GitHub 源码安装**需要 GitHub 仓库包含可由 Cargo 安装的 Rust 二进制 crate，以及本机 Rust 工具链。把下面的 `OWNER/REPO` 换成插件仓库，也支持完整的 GitHub HTTPS 地址。
