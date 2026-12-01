@@ -179,11 +179,23 @@ impl Candidate {
     }
 
     pub async fn publish(
-        mut self,
+        self,
         config: &Config,
         origin: Source,
         mode: Publish,
     ) -> Result<PluginInfo> {
+        let outcome = self.stage(config, origin, mode).await?;
+        let info = outcome.installed.info.clone();
+        commit_batch(config, Vec::new(), vec![outcome]).await?;
+        Ok(info)
+    }
+
+    pub async fn stage(
+        mut self,
+        config: &Config,
+        origin: Source,
+        mode: Publish,
+    ) -> Result<StagedInstall> {
         let legacy_id = match &mode {
             Publish::Upgrade(previous) if previous.legacy_id.as_ref() == Some(&self.info.id) => {
                 Some(std::mem::replace(
@@ -196,20 +208,20 @@ impl Candidate {
         };
         validate_id(&self.info.id)?;
         let id = self.info.id.clone();
-        let _lock = hooks::lock(&config.data, &id)?;
+        let lock = hooks::lock(&config.data, &id)?;
         let old = Catalog::lookup(&config.data, &id).await?;
         let (replace, previous) = match &mode {
             Publish::Install { replace } => (*replace, None),
             Publish::Upgrade(old) => (true, Some(old)),
             Publish::Restore(old, _) => (old.is_some(), old.as_ref()),
         };
-        let restoring = matches!(mode, Publish::Restore(_, _));
         if let Some(previous) = previous {
             ensure!(id == previous.info.id, "来源插件 ID 已变化");
             ensure!(
                 old.as_ref()
                     .is_some_and(|p| p.executable == previous.executable
-                        && (!restoring || p.info.local_command == previous.info.local_command)),
+                        && (!matches!(mode, Publish::Restore(..))
+                            || p.info.local_command == previous.info.local_command)),
                 "{id} 已被其他进程修改，请重新检查"
             );
         }
@@ -219,40 +231,25 @@ impl Candidate {
         );
         let requested_name = self.info.local_command.clone();
         if let Some(name) = &requested_name {
-            Catalog::read(&config.data)?.check_local_command(&id, name)?;
+            if !matches!(mode, Publish::Restore(..)) {
+                Catalog::read(&config.data)?.check_local_command(&id, name)?;
+            }
         } else if let Some(previous) = &old {
             self.info
                 .local_command
                 .clone_from(&previous.info.local_command);
         }
-        let (pre, post) = if old.is_some() {
-            (Hook::PreUpgrade, Hook::PostUpgrade)
-        } else {
-            (Hook::PreInstall, Hook::PostInstall)
-        };
-        let previous_version = old.as_ref().map(|p| p.info.version.as_str());
-        let data_id = old.as_ref().map_or(id.as_str(), Installed::data_id);
-        hooks::run(
-            config,
-            &self.path,
-            &self.info,
-            pre,
-            previous_version,
-            data_id,
-        )
-        .await?;
-
-        let mut save_current = false;
-        if let Some(old) = &old {
+        let save_current = if let Some(old) = &old {
             let active = config.plugins.join(&old.executable);
-            save_current = active.is_file()
+            active.is_file()
                 && (old.origin != origin
                     || old.info.version != self.info.version
-                    || !self.same_binary(&active).await?);
-        }
-        let source_kind = origin.kind();
+                    || !self.same_binary(&active).await?)
+        } else {
+            false
+        };
         let keep_index = matches!(mode, Publish::Upgrade(_));
-        let mut installed = Installed {
+        let installed = Installed {
             legacy_id,
             legacy_data_dir: old.as_ref().is_some_and(|p| p.legacy_data_dir),
             info: self.info,
@@ -260,46 +257,143 @@ impl Candidate {
             index: None,
             executable: self.path.file_name().unwrap().to_str().unwrap().into(),
         };
-        let data = config.data.clone();
-        let (published, info, obsolete) = blocking(move || {
-            let mut db = Catalog::open(&data)?;
-            if restoring {
-                db.check_restore_command(&installed.info)?;
-            } else if let Some(name) = requested_name {
-                db.check_local_command(&installed.info.id, &name)?;
-            }
-            if keep_index {
-                installed.index = db.installed(&installed.info.id)?.and_then(|p| p.index);
-            }
-            let published = self.path.keep()?;
-            match db.publish(&installed, save_current) {
-                Ok(obsolete) => Ok((published, installed.info, obsolete)),
-                Err(err) => {
-                    discard(published);
-                    Err(err)
-                }
-            }
+        Ok(StagedInstall {
+            path: self.path,
+            installed,
+            old,
+            restoring: matches!(mode, Publish::Restore(..)),
+            save_current,
+            obsolete: None,
+            check_alias: requested_name.is_some(),
+            keep_index,
+            _lock: lock,
         })
-        .await?;
-        if let Some(executable) = obsolete {
-            discard(config.plugins.join(executable));
+    }
+}
+
+pub struct StagedInstall {
+    path: TempPath,
+    installed: Installed,
+    old: Option<Installed>,
+    restoring: bool,
+    save_current: bool,
+    obsolete: Option<String>,
+    check_alias: bool,
+    keep_index: bool,
+    _lock: fs::File,
+}
+
+impl StagedInstall {
+    async fn hook(&self, config: &Config, install: Hook, upgrade: Hook) -> Result<()> {
+        let info = &self.installed.info;
+        let (hook, previous, data_id) = match &self.old {
+            Some(old) => (upgrade, Some(old.info.version.as_str()), old.data_id()),
+            None => (install, None, info.id.as_str()),
+        };
+        hooks::run(config, &self.path, info, hook, previous, data_id).await
+    }
+}
+
+// Keep the catalog locked until every name has been checked and the caller commits.
+fn write_batch(
+    data: &Path,
+    renames: &[(Installed, String)],
+    installs: &mut [StagedInstall],
+) -> Result<Catalog> {
+    let db = Catalog::open(data)?;
+    db.conn.execute_batch("BEGIN TRANSACTION")?;
+    for (old, alias) in renames {
+        let changed = db.conn.execute(
+            "UPDATE plugins SET local_command=? WHERE id=? AND executable=?
+             AND local_command IS NOT DISTINCT FROM ?",
+            duckdb::params![alias, old.info.id, old.executable, old.info.local_command],
+        )?;
+        ensure!(changed == 1, "{} 已被其他进程修改，请重试", old.info.id);
+    }
+    for item in installs.iter_mut() {
+        let plugin = &mut item.installed;
+        if item.keep_index {
+            plugin.index = db.installed(&plugin.info.id)?.and_then(|p| p.index);
         }
-        if let Some(old) = old.as_ref().filter(|_| !save_current) {
+        item.obsolete = db.write_install(plugin, item.save_current)?;
+    }
+    // All lookups now see the final command owners, including replaced binaries.
+    for (old, alias) in renames {
+        db.check_local_command(&old.info.id, alias)?;
+    }
+    for item in installs.iter() {
+        if item.restoring {
+            db.check_restore_command(&item.installed.info)?;
+        } else if item.check_alias {
+            let info = &item.installed.info;
+            db.check_local_command(&info.id, info.command_name())?;
+        }
+    }
+    Ok(db)
+}
+
+pub async fn commit_batch(
+    config: &Config,
+    renames: Vec<(Installed, String)>,
+    mut installs: Vec<StagedInstall>,
+) -> Result<()> {
+    if renames.is_empty() && installs.is_empty() {
+        return Ok(());
+    }
+    let _locks = renames
+        .iter()
+        .map(|(old, _)| hooks::lock(&config.data, &old.info.id))
+        .collect::<Result<Vec<_>>>()?;
+    for item in &installs {
+        item.hook(config, Hook::PreInstall, Hook::PreUpgrade)
+            .await?;
+    }
+
+    let data = config.data.clone();
+    let installs = blocking(move || {
+        let db = write_batch(&data, &renames, &mut installs)?;
+        db.conn.execute_batch("COMMIT")?;
+        for item in &mut installs {
+            item.path.disable_cleanup(true);
+        }
+        Ok(installs)
+    })
+    .await?;
+
+    for item in &installs {
+        if let Some(path) = &item.obsolete {
+            discard(config.plugins.join(path));
+        }
+        if let Some(old) = item.old.as_ref().filter(|_| !item.save_current) {
             discard(config.plugins.join(&old.executable));
         }
-        log::info!("已安装 {id} version={} source={source_kind}", info.version);
-        hooks::run(config, &published, &info, post, previous_version, data_id)
+        let plugin = &item.installed;
+        log::info!(
+            "已安装 {} version={} source={}",
+            plugin.info.id,
+            plugin.info.version,
+            plugin.origin.kind()
+        );
+    }
+    let mut result = Ok(());
+    for item in installs {
+        let info = &item.installed.info;
+        if let Err(error) = item
+            .hook(config, Hook::PostInstall, Hook::PostUpgrade)
             .await
             .with_context(|| {
-                let message = format!("{id} {} 已安装，后置钩子未完成", info.version);
-                if save_current {
-                    format!("{message}。可用 dm rollback {id} 恢复上一版程序")
+                let message = format!("{} {} 已安装，后置钩子未完成", info.id, info.version);
+                if item.save_current {
+                    format!("{message}。可用 dm rollback {} 恢复上一版程序", info.id)
                 } else {
                     message
                 }
-            })?;
-        Ok(info)
+            })
+        {
+            result = result.and(Err(error));
+        }
     }
+    result
 }
 
 pub fn rollback(config: &Config, selector: &str) -> Result<()> {
