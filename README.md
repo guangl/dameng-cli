@@ -1,6 +1,6 @@
 # 达梦数据库 Rust 插件管理器
 
-[文档首页](https://guangl.github.io/dm-cli/) · [版本发布](https://github.com/guangl/dm-cli/releases)
+[文档首页](https://guangl.github.io/dm-cli/) · [更新日志](CHANGELOG.md) · [版本发布](https://github.com/guangl/dm-cli/releases)
 
 `dm` 管理独立编译的 Rust 插件程序，初始列表为空。从 [GitHub Releases](https://github.com/guangl/dm-cli/releases/latest) 下载管理器，或在本仓库运行 `cargo install --path . --locked`。安装后，在任意目录运行 `dm` 即可查看每个插件的运行命令和用途。运行 `dm list` 可查看完整 ID、版本和来源。按名称安装使用 `@作者/插件名`。`show`、`upgrade`、`rollback`、`rename`、`remove` 都接受本机执行名，重名时用完整 ID 选择插件。
 
