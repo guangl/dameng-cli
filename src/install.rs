@@ -4,7 +4,8 @@ use std::process::Command;
 
 use anyhow::{Context, Result, ensure};
 
-use crate::catalog::{self, Catalog, GitBuild, Installed, PluginInfo};
+use crate::catalog::{Catalog, GitBuild, Installed, PluginInfo};
+use crate::config::Config;
 use tempfile::TempPath;
 
 pub fn github_url(repo: &str) -> Result<String> {
@@ -48,7 +49,7 @@ pub fn head(url: &str) -> Result<String> {
     Ok(sha.into())
 }
 
-pub fn build_github(dir: &Path, url: &str, build: &GitBuild) -> Result<Candidate> {
+pub fn build_github(plugins: &Path, url: &str, build: &GitBuild) -> Result<Candidate> {
     let stage = tempfile::tempdir()?;
     let mut cargo = Command::new("cargo");
     cargo
@@ -75,7 +76,7 @@ pub fn build_github(dir: &Path, url: &str, build: &GitBuild) -> Result<Candidate
         binaries.len() == 1,
         "需要一个插件程序；可用 --bin 指定二进制目标"
     );
-    Candidate::prepare(dir, &binaries.pop().unwrap())
+    Candidate::prepare(plugins, &binaries.pop().unwrap())
 }
 
 fn read_info(path: &Path) -> Result<PluginInfo> {
@@ -97,7 +98,7 @@ fn read_info(path: &Path) -> Result<PluginInfo> {
 
 // A downloaded binary may lack execute permission or live on a noexec mount.
 // Probe those through the same private executable copy used during installation.
-pub fn source_info(dir: &Path, path: &Path) -> Result<PluginInfo> {
+pub fn source_info(plugins: &Path, path: &Path) -> Result<PluginInfo> {
     ensure!(path.is_file(), "找不到插件程序 {}", path.display());
     match read_info(path) {
         Err(err)
@@ -105,7 +106,7 @@ pub fn source_info(dir: &Path, path: &Path) -> Result<PluginInfo> {
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) =>
         {
-            Ok(Candidate::prepare(dir, path)?.info)
+            Ok(Candidate::prepare(plugins, path)?.info)
         }
         result => result,
     }
@@ -116,14 +117,13 @@ pub struct Candidate {
     pub info: PluginInfo,
 }
 impl Candidate {
-    pub fn prepare(dir: &Path, path: &Path) -> Result<Self> {
+    pub fn prepare(plugins: &Path, path: &Path) -> Result<Self> {
         ensure!(path.is_file(), "找不到插件程序 {}", path.display());
-        let bins = catalog::bin_dir(dir);
-        fs::create_dir_all(&bins)?;
+        fs::create_dir_all(plugins)?;
         let candidate = tempfile::Builder::new()
             .prefix("plugin-")
             .suffix(std::env::consts::EXE_SUFFIX)
-            .tempfile_in(&bins)?
+            .tempfile_in(plugins)?
             .into_temp_path();
         fs::copy(path, &candidate)?;
         #[cfg(unix)]
@@ -140,7 +140,7 @@ impl Candidate {
 
     pub fn publish(
         self,
-        dir: &Path,
+        config: &Config,
         source: String,
         build: Option<GitBuild>,
         replace: bool,
@@ -151,7 +151,7 @@ impl Candidate {
             info,
         } = self;
         let id = info.id.clone();
-        let db = Catalog::open(dir)?;
+        let db = Catalog::open(&config.data)?;
         let old = db.installed(&id)?;
         if let Some(previous) = previous {
             ensure!(id == previous.info.id, "来源插件 ID 已变化");
@@ -178,19 +178,19 @@ impl Candidate {
             return Err(err);
         }
         if let Some(old) = old {
-            discard(catalog::bin_dir(dir).join(old.executable));
+            discard(config.plugins.join(old.executable));
         }
         Ok(id)
     }
 }
 
-pub fn remove(dir: &Path, id: &str) -> Result<()> {
-    let db = Catalog::open(dir)?;
+pub fn remove(config: &Config, id: &str) -> Result<()> {
+    let db = Catalog::open(&config.data)?;
     let old = db
         .installed(id)?
         .with_context(|| format!("找不到插件 {id}"))?;
     db.conn.execute("DELETE FROM plugins WHERE id=?", [id])?;
-    discard(catalog::bin_dir(dir).join(old.executable));
+    discard(config.plugins.join(old.executable));
     Ok(())
 }
 

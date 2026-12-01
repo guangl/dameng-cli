@@ -5,9 +5,9 @@ mod updates;
 
 use anyhow::{Context, Result, ensure};
 use catalog::{Catalog, GitBuild};
-use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use config::{Config, Level};
-use std::{env, path::PathBuf};
+use std::path::PathBuf;
 
 #[derive(Parser)]
 #[command(version, about = "达梦数据库 Rust 插件管理器")]
@@ -24,7 +24,12 @@ enum Action {
     /// 列出插件、版本和来源
     List,
     /// 查看插件元数据
-    Show { id: String },
+    Show {
+        id: String,
+        /// 仅输出当前已安装自定义插件的可执行文件路径
+        #[arg(long)]
+        path: bool,
+    },
     /// 安装本地可执行文件，或从 GitHub 编译安装
     Install {
         #[arg(required_unless_present = "github", conflicts_with = "github")]
@@ -56,27 +61,29 @@ enum Action {
         #[arg(short = 'n', long)]
         dry_run: bool,
     },
-    /// 显示配置文件、插件目录和日志位置
-    Config,
+    /// 显示配置文件、插件目录、数据目录和日志位置
+    Config {
+        /// 仅输出指定路径
+        #[arg(long, value_enum)]
+        path: Option<ConfigPath>,
+    },
     /// 卸载自定义插件
     Remove { id: String },
 }
 
-fn home(explicit: Option<PathBuf>) -> Result<PathBuf> {
-    let dir = explicit
-        .or_else(|| env::var_os("DAMENG_CLI_HOME").map(PathBuf::from))
-        .or_else(|| env::var_os("XDG_CONFIG_HOME").map(|p| PathBuf::from(p).join("dameng_cli")))
-        .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".config/dameng_cli")))
-        .context("请通过 --home 指定插件管理目录")?;
-    ensure!(!dir.as_os_str().is_empty(), "插件管理目录不能为空");
-    Ok(dir)
+#[derive(Clone, Copy, ValueEnum)]
+enum ConfigPath {
+    Config,
+    Plugins,
+    Data,
+    Log,
 }
 
 fn main() -> Result<()> {
     let matches = Cli::command().get_matches();
     let name = matches.subcommand_name().unwrap_or("list");
     let cli = Cli::from_arg_matches(&matches)?;
-    let config = Config::load(&home(cli.home)?)?;
+    let config = Config::load(cli.home)?;
     let result = execute(&config, cli.command.unwrap_or(Action::List));
     match &result {
         Ok(()) => config.record(Level::Info, &format!("{name} 成功")),
@@ -86,14 +93,23 @@ fn main() -> Result<()> {
 }
 
 fn execute(config: &Config, action: Action) -> Result<()> {
-    let dir = config.plugins.as_path();
     match action {
-        Action::Config => {
+        Action::Config { path: Some(path) } => {
+            let path = match path {
+                ConfigPath::Config => &config.path,
+                ConfigPath::Plugins => &config.plugins,
+                ConfigPath::Data => &config.data,
+                ConfigPath::Log => &config.log_path,
+            };
+            println!("{}", path.display());
+        }
+        Action::Config { path: None } => {
             println!(
-                "配置文件  {}\n插件目录  {}\n插件数据库  {}\n日志文件  {}\n日志级别  {:?}",
+                "配置文件  {}\n插件目录  {}\n数据目录  {}\n插件数据库  {}\n日志文件  {}\n日志级别  {:?}",
                 config.path.display(),
-                dir.display(),
-                dir.join(catalog::DATABASE).display(),
+                config.plugins.display(),
+                config.data.display(),
+                config.data.join(catalog::DATABASE).display(),
                 config.log_path.display(),
                 config.level
             );
@@ -122,8 +138,8 @@ fn execute(config: &Config, action: Action) -> Result<()> {
                     bin,
                 };
                 let source = rev.map_or_else(|| url.clone(), |rev| format!("{url}@{rev}"));
-                install::build_github(dir, &url, &build)?.publish(
-                    dir,
+                install::build_github(&config.plugins, &url, &build)?.publish(
+                    config,
                     source,
                     Some(build),
                     replace,
@@ -131,8 +147,8 @@ fn execute(config: &Config, action: Action) -> Result<()> {
                 )?
             } else {
                 let file = file.context("需要插件文件或 --github")?.canonicalize()?;
-                install::Candidate::prepare(dir, &file)?.publish(
-                    dir,
+                install::Candidate::prepare(&config.plugins, &file)?.publish(
+                    config,
                     file.display().to_string(),
                     None,
                     replace,
@@ -143,12 +159,12 @@ fn execute(config: &Config, action: Action) -> Result<()> {
             config.record(Level::Info, &format!("已安装 {id}"));
         }
         Action::Remove { id } => {
-            install::remove(dir, &id)?;
+            install::remove(config, &id)?;
             config.record(Level::Info, &format!("已移除 {id}"));
             println!("已移除 {id}");
         }
         Action::List => {
-            let items = Catalog::read(dir)?.list()?;
+            let items = Catalog::read(&config.data)?.list()?;
             println!("ID\t来源\t版本\t名称\t说明");
             for (p, origin) in items {
                 println!(
@@ -157,8 +173,21 @@ fn execute(config: &Config, action: Action) -> Result<()> {
                 );
             }
         }
-        Action::Show { id } => {
-            let (info, source) = Catalog::read(dir)?.show(&id)?;
+        Action::Show { id, path: true } => {
+            let db = Catalog::read(&config.data)?;
+            let installed = db
+                .installed(&id)?
+                .with_context(|| format!("找不到已安装的插件 {id}"))?;
+            let path = config.plugins.join(installed.executable);
+            ensure!(
+                path.is_file(),
+                "找不到 {id} 的可执行文件 {}",
+                path.display()
+            );
+            println!("{}", path.display());
+        }
+        Action::Show { id, path: false } => {
+            let (info, source) = Catalog::read(&config.data)?.show(&id)?;
             print!("{}", toml::to_string_pretty(&info)?);
             println!("source = {}", toml::Value::String(source));
         }

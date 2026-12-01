@@ -60,26 +60,36 @@ dm-cli upgrade plugin1 plugin2 # 仅升级指定插件
 
 ## 配置和日志
 
-首次使用管理命令会生成 `config.toml`。运行 `dm-cli config` 查看当前配置文件、插件目录及日志文件的绝对路径。相对路径均以配置文件所在目录为基准。
+与 Neovim 的目录习惯一致，配置、用户数据和运行状态分别使用 XDG 的 config、data、state 根目录。运行 `dm-cli config` 可查看本机的生效路径。下表是没有设置覆盖项时的 macOS 和 Linux 路径。
 
-```toml
-plugin_dir = "."
+| 内容 | 位置 |
+| --- | --- |
+| 管理器配置 | `~/.config/dm-cli/config.toml` |
+| 已安装插件的可执行文件 | `~/.local/share/dm-cli/plugins/` |
+| 插件数据库与锁文件 | `~/.local/share/dm-cli/data/` |
+| 管理器操作日志 | `~/.local/state/dm-cli/dm-cli.log` |
 
-[log]
-file = "logs/dm-cli.log"
-level = "info"
+管理器本身由 Cargo 安装，通常位于 `~/.cargo/bin/dm-cli`。各根目录可通过 `XDG_CONFIG_HOME`、`XDG_DATA_HOME` 和 `XDG_STATE_HOME` 调整。插件可以用 `dm-cli config --path data` 获取有效数据目录，在其下以插件 ID 建子目录。例：升级评审插件的快照位于 `data/dm-upgrade-remind/versions.duckdb`。
+
+配置文件允许单独指定 `plugins_dir`（可执行文件所在目录）、`data_dir`（数据库和锁所在目录）及 `log.file`。相对路径以配置文件所在目录为基准。日志级别 `info` 记录操作结果和错误，`error` 仅记录错误，`off` 关闭文件日志。
+
+```sh
+dm-cli config --path config
+dm-cli config --path plugins
+dm-cli config --path data
+dm-cli config --path log
 ```
 
-`info` 记录操作结果和错误，`error` 仅记录错误，`off` 关闭文件日志。修改配置后下次调用即生效。`plugin_dir` 指向包含插件清单和二进制文件的目录；切换这个值会切换管理的插件集合。
+**已有安装。** 如果新版默认配置尚未建立、旧 `~/.config/dameng_cli/config.toml` 仍存在，管理器会继续使用旧配置。旧键 `plugin_dir` 指向原存储根，其中 `bin/` 存插件，`plugins.duckdb` 存索引。显式指定 `--home DIR` 或 `DAMENG_CLI_HOME` 可继续使用这种独立布局。迁移已安装插件时，应在管理器停止写入后一起复制数据库、它引用的程序和自定义配置，核对 `list`、`show` 的结果后再处理旧副本。打开旧库时，管理器按当前模式迁移已安装插件；历史内置目录项会被移除。
 
 ## 用 DuckDB 查询插件
 
-`dm-cli config` 显示插件数据库的绝对路径。首次列出或管理插件时，程序会创建 `plugins.duckdb`，在同一个事务中迁入已有的 `catalog-v2.toml`。迁移保留旧文件作为备份；之后增删、升级和刷新索引均写入 DuckDB。可执行文件仍保存在插件目录的 `bin/` 下。
+`dm-cli config` 显示插件数据库的绝对路径。首次列出或管理插件时，程序会创建 `plugins.duckdb`，在同一个事务中迁入已有的 `catalog-v2.toml`。迁移保留旧文件作为备份；之后增删、升级和刷新索引均写入 DuckDB。可执行文件保存在 `dm-cli config --path plugins` 指向的目录。
 
 `plugins` 表每个插件一行，主键是 `id`。可直接用 DuckDB CLI 打开默认位置：
 
 ```sh
-duckdb -readonly ~/.config/dameng_cli/plugins.duckdb
+duckdb -readonly "$(dm-cli config --path data)/plugins.duckdb"
 ```
 
 ```sql
@@ -96,4 +106,4 @@ ORDER BY id;
 
 只读查询可以共存。运行安装、移除或刷新等写入命令前，请先退出外部 DuckDB 会话，释放数据库文件锁。管理器自身用文件锁协调进程，探测插件和编译期间会释放数据库连接。默认发布构建内嵌 DuckDB，引擎随管理器安装；上述交互式 SQL 示例使用单独的 DuckDB CLI。
 
-管理目录默认为 `~/.config/dameng_cli`，支持 `XDG_CONFIG_HOME`。可以用 `DAMENG_CLI_HOME` 或优先级更高的 `--home <目录>` 覆盖。旧自定义 SQL 定义保存在原 `catalog.toml`，如需继续使用，请将逻辑移入 Rust 程序再安装。
+旧自定义 SQL 定义保存在原 `catalog.toml`，如需继续使用，请将逻辑移入 Rust 程序再安装。
