@@ -7,7 +7,8 @@
 | 调用 | 输入 | 标准输出 |
 | --- | --- | --- |
 | `log-levels <FILE>` | 必填位置参数，指定一个可读日志文件。路径有空格时用引号括起。 | 两行统计，列之间为制表符，依次为 `ERROR` 和 `WARN`。 |
-| `log-levels --dameng-plugin-info` | 无额外参数，可离线运行。 | v1 协议的五字段 TOML 元数据，供管理器读取。 |
+| `log-levels --help` 或 `log-levels -h` | 无额外参数。 | 用法及日志文件示例。 |
+| `log-levels --dameng-plugin-info` | 无额外参数，可离线运行。 | v1 协议的 TOML 元数据，包含插件身份和用法示例。 |
 
 ```sh
 printf '[ERROR] connection closed\n[WARN] retry\n[INFO] ready\n' > sample.log

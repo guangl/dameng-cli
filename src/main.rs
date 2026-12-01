@@ -2,6 +2,7 @@ mod catalog;
 mod cli;
 mod commands;
 mod config;
+mod discovery;
 mod dispatch;
 mod hooks;
 mod install;

@@ -76,6 +76,8 @@ version = "{}""#,
 
 可选顶层字段 `command` 指定执行命令名。例如，`id = "@example/log-lines"` 配合 `command = "count-lines"`，安装后通过 `dm count-lines sample.log` 调用。省略 `command` 时使用 `dm log-lines sample.log`。命令名以 ASCII 字母或数字开头，后续也可以使用 `.`、`_`、`-` 和 `+`。
 
+可选顶层字段 `example` 是一行示例参数文本，例如 `example = "sample.log"`。只填写命令名后面的参数，路径含空格时带上所需引号。安装或恢复成功后，管理器会拼上本机的实际执行名。通过 `--as count` 安装的插件会显示 `dm count sample.log`。可以填写 `"--help"`，前提是插件自己实现了该参数。
+
 ### 声明配置和生命周期钩子
 
 插件可以在工程根目录维护一份 `dm-plugin.toml`，在元数据分支用 `print!("{}", include_str!("../dm-plugin.toml"))` 返回完整内容。这样每个版本的声明随程序一起发布，本地、Release 和离线安装使用相同协议。也可以用代码直接输出 TOML 或 JSON。以下是一份完整声明：
@@ -86,6 +88,7 @@ id = "@example/log-lines"
 name = "日志行数"
 description = "统计达梦日志文件行数"
 version = "0.1.0"
+example = "sample.log"
 hooks = ["pre_install", "post_install"]
 
 [config.encoding]

@@ -132,6 +132,45 @@ esac
 }
 
 #[test]
+fn install_hints_respect_plugin_source_and_metadata() {
+    use sha2::{Digest, Sha256};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let home = dir.join("home");
+    let id = "@guangl/sqllog2db";
+    let code = plugin(id, "1");
+    let call = |args: &[&str]| run(&home, dir, dir, args, true);
+    script(&dir.join("sample"), &code);
+    let local = call(&["--home", "home", "install", "sample", "--as", "log"]);
+    assert!(local.contains("dm --home 'home' show @guangl/sqllog2db"));
+    assert!(!local.contains("--help"));
+
+    mirror_releases(dir);
+    let curl = dir.join("curl");
+    let mirror = fs::read_to_string(&curl)
+        .unwrap()
+        .replace("test/sample", "guangl/dm-database-sqllog2db");
+    script(&curl, &mirror);
+    let publish = |code: &str| {
+        fs::write(dir.join("10"), code).unwrap();
+        let digest: String = Sha256::digest(code.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let metadata = serde_json::json!({"tag_name": "v1", "assets": [
+            {"name": format!("sample-{}", env!("DM_TARGET")), "id": 10, "digest": format!("sha256:{digest}")}
+        ]});
+        fs::write(dir.join("latest"), metadata.to_string()).unwrap();
+    };
+    publish(&code);
+    assert!(call(&["install", id, "--replace"]).contains("dm log --help"));
+    publish(&(code + "echo 'example = \"report --last 10\"'\n"));
+    let declared = call(&["install", id, "--replace"]);
+    assert!(declared.contains("dm log report --last 10"));
+    assert!(!declared.contains("--help"));
+}
+
+#[test]
 fn release_install_upgrade_restore_and_cross_download() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
@@ -244,7 +283,7 @@ fn migrates_v2_rows_and_their_update_state() {
     assert!(run(dir, dir, dir, &["list"], true).contains("@test/sample\tgithub\t1"));
     let db = duckdb::Connection::open(&filename).unwrap();
     let ok: bool = db.query_row("SELECT release_tag IS NULL AND revision='prev' AND package='pkg' AND bin='bin'
-        AND checked_at=123 AND latest='next' AND (SELECT schema_version FROM dm_catalog_meta)=8 FROM plugins",
+        AND checked_at=123 AND latest='next' AND (SELECT schema_version FROM dm_catalog_meta)=9 FROM plugins",
         [], |r| r.get(0)).unwrap();
     assert!(ok);
 }
@@ -411,7 +450,7 @@ fn every_dispatch_rejects_collisions_even_with_an_old_preference() {
     }
     {
         let db = duckdb::Connection::open(dir.join("plugins.duckdb")).unwrap();
-        db.execute_batch("CREATE TABLE command_preferences(command VARCHAR PRIMARY KEY, plugin_id VARCHAR NOT NULL);
+        db.execute_batch("DROP TABLE previous_plugins; CREATE TABLE command_preferences(command VARCHAR PRIMARY KEY, plugin_id VARCHAR NOT NULL);
             INSERT INTO command_preferences VALUES ('scan','@alice/tool'); UPDATE dm_catalog_meta SET schema_version=7").unwrap();
     }
     for _ in 0..2 {
@@ -458,7 +497,7 @@ fn local_renames_survive_upgrades_and_resolve_collisions() {
     // Reopen a v6 catalog with an existing preference.
     {
         let db = duckdb::Connection::open(dir.join("plugins.duckdb")).unwrap();
-        db.execute_batch("ALTER TABLE plugins DROP COLUMN local_command; CREATE TABLE command_preferences(command VARCHAR PRIMARY KEY, plugin_id VARCHAR NOT NULL); INSERT INTO command_preferences VALUES ('scan','@alice/tool'); UPDATE dm_catalog_meta SET schema_version=6").unwrap();
+        db.execute_batch("ALTER TABLE plugins DROP COLUMN local_command; DROP TABLE previous_plugins; CREATE TABLE command_preferences(command VARCHAR PRIMARY KEY, plugin_id VARCHAR NOT NULL); INSERT INTO command_preferences VALUES ('scan','@alice/tool'); UPDATE dm_catalog_meta SET schema_version=6").unwrap();
     }
     assert!(call(&["scan", "--dameng-plugin-info"], true).contains(alice));
     for name in ["scan", "help", "up", "install", "../bad"] {
@@ -877,4 +916,448 @@ fn catalog_write_failure_preserves_binary_and_discards_candidate() {
         plugin(id, "1")
     );
     assert_eq!(fs::read_dir(dir.join("bin")).unwrap().count(), 2);
+}
+
+#[test]
+fn restore_keeps_local_commands_in_manifests_and_bundles() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let source = dir.join("source");
+    let call = |home: &Path, args: &[&str], ok| run(home, dir, dir, args, ok);
+    for owner in ["alice", "bob"] {
+        let code =
+            plugin(&format!("@{owner}/scan"), "1") + "echo 'example = \"--dameng-plugin-info\"'\n";
+        script(&dir.join(owner), &code);
+        let output = call(&source, &["install", owner], true);
+        assert_eq!(
+            output.contains("dm scan --dameng-plugin-info"),
+            owner == "alice"
+        );
+    }
+    call(&source, &["rename", "@bob/scan", "scan-b"], true);
+    call(&source, &["export", "snapshot.toml"], true);
+    call(&source, &["export", "--bundle", "kit"], true);
+
+    for (home, args) in [
+        ("manifest", vec!["restore", "snapshot.toml"]),
+        ("offline", vec!["install", "--offline", "kit"]),
+    ] {
+        let dest = dir.join(home);
+        let output = call(&dest, &args, true);
+        assert!(output.contains("dm scan-b --dameng-plugin-info"));
+        assert!(output.contains("dm scan --dameng-plugin-info"));
+        let show = || call(&dest, &["show", "@bob/scan", "--format", "json"], true);
+        assert!(show().contains("scan-b"));
+        call(&dest, &["scan-b", "--dameng-plugin-info"], true);
+        call(&dest, &["scan", "--dameng-plugin-info"], true);
+        let binary = call(&dest, &["show", "@bob/scan", "--path"], true);
+        call(&dest, &["rename", "@bob/scan", "other"], true);
+        assert!(call(&dest, &args, false).contains("--replace"));
+        let mut replace = args.clone();
+        replace.push("--replace");
+        call(&dest, &replace, true);
+        assert!(show().contains("scan-b"));
+        assert_eq!(binary, call(&dest, &["show", "@bob/scan", "--path"], true));
+        assert!(call(&dest, &args, true).contains("已安装"));
+    }
+}
+
+#[test]
+fn restore_reports_alias_conflicts_before_installing_other_plugins() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let source = dir.join("source");
+    let dest = dir.join("dest");
+    let call = |home: &Path, args: &[&str], ok| run(home, dir, dir, args, ok);
+    script(&dir.join("a"), &plugin("@test/first", "1"));
+    script(&dir.join("b"), &plugin("@test/second", "1"));
+    script(&dir.join("c"), &plugin("@local/report", "1"));
+    call(&source, &["install", "a"], true);
+    call(&source, &["install", "b", "--as", "report"], true);
+    call(&source, &["export", "--bundle", "kit"], true);
+    call(&dest, &["install", "c"], true);
+    let before = call(&dest, &["list"], true);
+    let error = call(&dest, &["install", "--offline", "kit", "--replace"], false);
+    for expected in ["@test/second", "@local/report", "dm rename"] {
+        assert!(error.contains(expected), "{error}");
+    }
+    assert_eq!(before, call(&dest, &["list"], true));
+
+    call(&source, &["rename", "@test/second", "--reset"], true);
+    call(&source, &["export", "manifest.toml"], true);
+    call(&dest, &["rename", "@local/report", "second"], true);
+    let before = call(&dest, &["list"], true);
+    let error = call(&dest, &["restore", "manifest.toml"], false);
+    assert!(error.contains("@local/report") && error.contains("@test/second"));
+    assert_eq!(before, call(&dest, &["list"], true));
+}
+
+#[test]
+fn target_bundle_downloads_checked_assets_and_defers_metadata_until_restore() {
+    use sha2::{Digest, Sha256};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let host = dir.join("host");
+    let target = env!("DM_TARGET");
+    let other = "foreign-target";
+    let native = plugin("@test/sample", "9.7");
+    let content = [
+        (10, format!("sample-{target}"), native.as_bytes()),
+        (11, format!("sample-{other}"), b"foreign plugin" as &[u8]),
+        (20, format!("dm-{other}"), b"foreign manager" as &[u8]),
+    ];
+    let mut assets = vec![];
+    for (id, name, bytes) in content {
+        fs::write(dir.join(id.to_string()), bytes).unwrap();
+        let digest: String = Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assets.push(serde_json::json!({"id":id,"name":name,"digest":format!("sha256:{digest}")}));
+    }
+    let sample = serde_json::json!({"tag_name":"v1","assets":&assets[..2]});
+    let manager = serde_json::json!({"tag_name":"v0.2.2","assets":&assets[2..]});
+    fs::write(dir.join("latest"), sample.to_string()).unwrap();
+    fs::write(dir.join("v1"), sample.to_string()).unwrap();
+    fs::write(dir.join("manager"), manager.to_string()).unwrap();
+    mirror_releases(dir);
+    let curl = dir.join("curl");
+    let script_text = fs::read_to_string(&curl).unwrap().replace("  *) exit 22", "  */guangl/dm-cli/releases/latest) exec /bin/cat manager ;;\n  */guangl/dm-cli/releases/assets/20) exec /bin/cat 20 ;;\n  *) exit 22");
+    script(&curl, &script_text);
+    let call = |home: &Path, args: &[&str], ok| run(home, dir, dir, args, ok);
+    let export = |kit: &str, platform: &str, ok| {
+        call(
+            &host,
+            &[
+                "export",
+                "--bundle",
+                kit,
+                "--target",
+                platform,
+                "--plugin",
+                "@test/sample",
+            ],
+            ok,
+        )
+    };
+    export("native", target, true);
+    let fresh = dir.join("fresh");
+    let offline = || {
+        run(
+            &fresh,
+            dir,
+            &dir.join("no-tools"),
+            &["install", "--offline", "native"],
+            true,
+        )
+    };
+    let manifest_path = dir.join("native/manifest.toml");
+    let snapshot = fs::read_to_string(&manifest_path).unwrap();
+    fs::rename(
+        dir.join("native/plugins/@test/sample"),
+        dir.join("native/plugins/@test/other"),
+    )
+    .unwrap();
+    fs::write(
+        &manifest_path,
+        snapshot.replace("@test/sample", "@test/other"),
+    )
+    .unwrap();
+    assert!(
+        call(&fresh, &["install", "--offline", "native"], false).contains("插件元数据与清单不匹配")
+    );
+    assert_eq!(call(&fresh, &["list"], true).lines().count(), 1);
+    fs::rename(
+        dir.join("native/plugins/@test/other"),
+        dir.join("native/plugins/@test/sample"),
+    )
+    .unwrap();
+    fs::write(&manifest_path, snapshot).unwrap();
+    offline();
+    assert!(offline().contains("已安装"));
+    let details = call(&fresh, &["show", "@test/sample"], true);
+    assert!(
+        details.contains("9.7")
+            && details.contains("v1")
+            && details.contains("https://github.com/test/sample")
+    );
+    assert_eq!(call(&host, &["list"], true).lines().count(), 1);
+    call(&host, &["install", "@test/sample", "--as", "report"], true);
+    fs::remove_file(dir.join("latest")).unwrap(); // use the installed tag
+    export("linux", other, true);
+    assert_eq!(fs::read(dir.join("linux/dm")).unwrap(), b"foreign manager");
+    assert_eq!(
+        fs::read(dir.join("linux/plugins/@test/sample")).unwrap(),
+        b"foreign plugin"
+    );
+    let manifest = fs::read_to_string(dir.join("linux/manifest.toml")).unwrap();
+    for expected in [
+        "foreign-target",
+        "report",
+        "9.7",
+        "v1",
+        "https://github.com/test/sample",
+    ] {
+        assert!(manifest.contains(expected));
+    }
+    assert!(call(&fresh, &["install", "--offline", "linux"], false).contains("当前平台"));
+    assert!(
+        Command::new("shasum")
+            .current_dir(dir.join("linux"))
+            .args(["-a", "256", "-c", "SHA256SUMS"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(
+        dir.join("manager"),
+        manager.to_string().replace("v0.2.2", "v0.2.1"),
+    )
+    .unwrap();
+    assert!(export("old", other, false).contains("--manager"));
+    assert!(!dir.join("old").exists());
+    call(
+        &host,
+        &[
+            "export",
+            "--bundle",
+            "custom",
+            "--target",
+            other,
+            "--manager",
+            "20",
+        ],
+        true,
+    );
+    // A musl plugin runs on ARM64 GNU, but a musl manager would reject the GNU manifest.
+    let gnu = "aarch64-unknown-linux-gnu";
+    if target != gnu {
+        let musl = "aarch64-unknown-linux-musl";
+        fs::write(dir.join("v1"), sample.to_string().replace(other, musl)).unwrap();
+        fs::write(
+            dir.join("manager"),
+            manager.to_string().replace(other, musl),
+        )
+        .unwrap();
+        assert!(export("wrong-manager", gnu, false).contains("--manager"));
+        assert!(!dir.join("wrong-manager").exists());
+        fs::write(dir.join("v1"), sample.to_string()).unwrap();
+    }
+    fs::write(dir.join("11"), "bad").unwrap();
+    assert!(export("bad", other, false).contains("SHA-256"));
+    assert!(!dir.join("bad").exists());
+    assert!(export("missing", "absent", false).contains("没有 absent"));
+    script(&dir.join("local"), &plugin("@test/local", "1"));
+    call(&host, &["install", "local"], true);
+    assert!(
+        call(
+            &host,
+            &["export", "--bundle", "mixed", "--target", other],
+            false
+        )
+        .contains("不是 Release 来源")
+    );
+}
+
+#[test]
+fn rollback_restores_previous_program_and_source_once_and_preserves_local_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let id = "@test/restore";
+    let call = |args: &[&str], ok| run(dir, dir, dir, args, ok);
+    let active_path = || std::path::PathBuf::from(call(&["show", id, "--path"], true).trim());
+    let binaries = || fs::read_dir(dir.join("bin")).unwrap().count();
+
+    script(&dir.join("original"), &plugin(id, "1"));
+    call(&["install", "original"], true);
+    assert!(call(&["rollback", id], false).contains("没有可回退"));
+    let v1 = active_path();
+
+    script(&dir.join("original"), &plugin(id, "2"));
+    call(&["upgrade", id], true);
+    let v2 = active_path();
+    assert!(v1.is_file());
+    script(&dir.join("replacement"), &plugin(id, "3"));
+    call(&["install", "--replace", "replacement"], true);
+    assert!(!v1.exists());
+    assert!(v2.is_file());
+    call(&["install", "--replace", "replacement"], true);
+    assert_eq!(binaries(), 2);
+    call(&["rename", id, "usable"], true);
+    let v3 = active_path();
+    let temporarily_missing = dir.join("saved");
+    fs::rename(&v2, &temporarily_missing).unwrap();
+    assert!(call(&["rollback", id], false).contains("上一版程序"));
+    assert_eq!(active_path(), v3);
+    fs::rename(temporarily_missing, &v2).unwrap();
+    fs::remove_file(dir.join("replacement")).unwrap();
+    assert!(call(&["rollback", id], true).contains("3 → 2"));
+    assert_eq!(fs::read_to_string(active_path()).unwrap(), plugin(id, "2"));
+    assert!(!v2.exists());
+    assert!(!v3.exists());
+    assert!(call(&["usable", "--dameng-plugin-info"], true).contains("version = \"2\""));
+    let shown: serde_json::Value =
+        serde_json::from_str(&call(&["show", id, "--format", "json"], true)).unwrap();
+    assert!(shown["source"].as_str().unwrap().ends_with("/original"));
+    assert!(call(&["rollback", id], false).contains("没有可回退"));
+    script(&dir.join("original"), &plugin(id, "4"));
+    assert!(call(&["upgrade", "--dry-run", id], true).contains("2 → 4"));
+    call(&["upgrade", id], true);
+    assert_eq!(binaries(), 2);
+    call(&["remove", id], true);
+    assert_eq!(binaries(), 0);
+    call(&["install", "original"], true);
+    assert!(call(&["rollback", id], false).contains("没有可回退"));
+}
+
+#[test]
+fn migrates_v8_with_no_rollback_until_first_replacement() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let id = "@test/upgrade";
+    let call = |args: &[&str], ok| run(dir, dir, dir, args, ok);
+    script(&dir.join("plugin"), &plugin(id, "1"));
+    call(&["install", "plugin"], true);
+    duckdb::Connection::open(dir.join("plugins.duckdb"))
+        .unwrap()
+        .execute_batch("DROP TABLE previous_plugins; UPDATE dm_catalog_meta SET schema_version=8")
+        .unwrap();
+    assert!(call(&["rollback", id], false).contains("没有可回退"));
+    script(&dir.join("plugin"), &plugin(id, "2"));
+    call(&["upgrade", id], true);
+    call(&["rollback", id], true);
+    assert!(call(&["show", id], true).contains("version = \"1\""));
+}
+
+#[test]
+fn rollback_rejects_an_upgrade_prepared_for_an_earlier_activation() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let id = "@test/reentrant";
+    let call = |args: &[&str], ok| run(dir, dir, dir, args, ok);
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_dm"), dir.join("dm")).unwrap();
+    script(&dir.join("git"), "#!/bin/sh\nexec /bin/cat revision\n");
+    script(
+        &dir.join("cargo"),
+        r#"#!/bin/sh
+set -eu
+while [ "$1" != --root ]; do shift; done
+out="$2/bin"
+# The upgrade already selected the old activation. Replace and roll it back
+# before returning the new build, outside the plugin metadata probe timeout.
+if [ -f simulate-rollback ]; then
+    dm install intermediate --replace
+    dm rollback @test/reentrant
+fi
+/bin/mkdir -p "$out"
+/bin/cp source "$out/reentrant"
+"#,
+    );
+    fs::write(dir.join("revision"), format!("{}\tHEAD\n", "1".repeat(40))).unwrap();
+    script(&dir.join("source"), &plugin(id, "1"));
+    call(&["install", "--github", "test/reentrant"], true);
+    fs::write(dir.join("revision"), format!("{}\tHEAD\n", "3".repeat(40))).unwrap();
+    script(&dir.join("source"), &plugin(id, "3"));
+    script(&dir.join("intermediate"), &plugin(id, "2"));
+    call(&["update"], true);
+    fs::write(dir.join("simulate-rollback"), "").unwrap();
+    let error = call(&["upgrade", id], false);
+    assert!(error.contains("已被其他进程修改"), "{error}");
+    let active = call(&["show", id], true);
+    assert!(active.contains("version = \"1\""), "{active}");
+}
+
+#[test]
+fn restore_orders_renames_and_replacements_and_applies_pure_rename_cycles() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let source = dir.join("original");
+    let dest = dir.join("restored");
+    let call = |home: &Path, args: &[&str], ok| run(home, dir, dir, args, ok);
+    // Replacement B must release x for rename A, and A must release orig for replacement C.
+    // D and E only exchange aliases, so both must be renamed in the same transaction.
+    for (file, id, old_name, new_name, replace) in [
+        ("a", "@test/a", "orig", "x", false),
+        ("b", "@test/b", "x", "y", true),
+        ("c", "@test/c", "other", "orig", true),
+        ("d", "@test/d", "one", "two", false),
+        ("e", "@test/e", "two", "one", false),
+    ] {
+        script(&dir.join(file), &plugin(id, "1"));
+        call(&dest, &["install", file, "--as", old_name], true);
+        if replace {
+            script(&dir.join(file), &plugin(id, "2"));
+        }
+        call(&source, &["install", file, "--as", new_name], true);
+    }
+    call(&source, &["export", "--bundle", "kit"], true);
+    call(&dest, &["install", "--offline", "kit", "--replace"], true);
+    for (name, id) in [
+        ("x", "@test/a"),
+        ("y", "@test/b"),
+        ("orig", "@test/c"),
+        ("two", "@test/d"),
+        ("one", "@test/e"),
+    ] {
+        assert!(call(&dest, &[name, "--dameng-plugin-info"], true).contains(id));
+    }
+}
+
+#[test]
+fn restore_explains_a_replacement_cycle_and_preserves_the_installation() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let source = dir.join("original");
+    let dest = dir.join("restored");
+    let call = |home: &Path, args: &[&str], ok| run(home, dir, dir, args, ok);
+    for (file, id, from, to) in [
+        ("a", "@test/a", "left", "right"),
+        ("b", "@test/b", "right", "left"),
+    ] {
+        script(&dir.join(file), &plugin(id, "1"));
+        call(&dest, &["install", file, "--as", from], true);
+        script(&dir.join(file), &plugin(id, "2"));
+        call(&source, &["install", file, "--as", to], true);
+    }
+    call(&source, &["export", "--bundle", "kit"], true);
+    let before = call(&dest, &["list"], true);
+    let error = call(&dest, &["install", "--offline", "kit", "--replace"], false);
+    for text in ["@test/a", "@test/b", "dm rename @test/a dm-restore-temp"] {
+        assert!(error.contains(text), "{error}");
+    }
+    assert_eq!(before, call(&dest, &["list"], true));
+    call(&dest, &["rename", "@test/a", "dm-restore-temp"], true);
+    call(&dest, &["install", "--offline", "kit", "--replace"], true);
+    assert!(call(&dest, &["right", "--dameng-plugin-info"], true).contains("@test/a"));
+}
+
+#[test]
+fn restore_rechecks_explicit_alias_ownership_after_preinstall_hook() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let source = dir.join("original");
+    let dest = dir.join("restored");
+    let call = |home: &Path, args: &[&str], ok| run(home, dir, dir, args, ok);
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_dm"), dir.join("dm")).unwrap();
+    let code = plugin("@test/scan", "1").replace(
+        "#!/bin/sh",
+        r#"#!/bin/sh
+if [ "$1" = --dameng-plugin-hook ]; then
+    if [ -f enable-hook ]; then dm rename @local/other scan || exit 1; fi
+    exit 0
+fi"#,
+    ) + "echo 'hooks = [\"pre_install\"]'\n";
+    script(&dir.join("scan"), &code);
+    script(&dir.join("other"), &plugin("@local/other", "1"));
+    call(&source, &["install", "scan"], true);
+    call(&source, &["export", "--bundle", "kit"], true);
+    call(&dest, &["install", "other"], true);
+    fs::write(dir.join("enable-hook"), "").unwrap();
+    let error = call(&dest, &["install", "--offline", "kit"], false);
+    assert!(
+        error.contains("@local/other") && error.contains("@test/scan"),
+        "{error}"
+    );
+    assert!(call(&dest, &["scan", "--dameng-plugin-info"], true).contains("@local/other"));
+    assert!(call(&dest, &["show", "@test/scan"], false).contains("找不到插件"));
 }

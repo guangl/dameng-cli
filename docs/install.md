@@ -64,7 +64,7 @@ dm --version
 dm list
 ```
 
-全新安装只显示列表表头。使用 `dm config` 可以查看配置、日志和 DuckDB 文件的位置。
+第一次在终端运行 `dm` 或 `dm list`，会看到精选插件的用途和源码安装命令。用 `dm search 日志` 查找日志工具，或用 `dm search` 查看随管理器提供的全部精选插件。查询可以离线执行，源码安装需要网络、Git 和 Cargo。使用 `dm config` 可以查看配置、日志和 DuckDB 文件的位置。
 
 ## 从源码构建
 
@@ -101,11 +101,30 @@ install -m 755 ./dm "$HOME/.cargo/bin/dm"
 
 每个插件在登记前校验摘要、ID 和版本，并复制到管理器目录。重复导入相同记录会跳过。已有同 ID 的其他安装需要显式添加 `--replace`。原来的 Git 和 Release 来源会保留，恢复联网后即可继续检查更新。本地来源仍指向导出时的原路径，若源文件已迁移可用 `install 新路径 --replace` 更新登记。
 
-**跨平台准备单个插件。** 例如，在联网的 Mac 上为 Linux x86_64 主机下载插件。目标主机需另备与其平台匹配的 dm 管理器。将输出文件带到目标主机后运行第二条命令。
+**跨平台准备整套 Release 插件。** 在联网机器上选择目标平台和一个或多个插件：
 
 ```sh
-dm download --release guangl/dm-upgrade-remind --target x86_64-unknown-linux-gnu --output dm-upgrade-remind-linux
-dm install ./dm-upgrade-remind-linux
+dm export --bundle linux-kit --target x86_64-unknown-linux-gnu \
+  --plugin @example/log-lines
+```
+
+将示例 ID 换成实际发布的插件。可重复使用 `--plugin`。已安装的插件使用登记的仓库、标签和本地执行名。尚未安装的插件按 ID 查找最新 Release，生成包时校验下载摘要，目标机安装时再检查插件 ID 并读取程序声明的版本。省略 `--plugin` 会选中全部已安装插件。跨平台导出需要每项都有对应的 Release 资产，本地文件或 Git 源码安装可以用同平台离线包迁移。
+
+目录内含目标平台的管理器、插件、清单和 SHA256SUMS。跨平台时管理器默认从 dm-cli 的最新 Release 获取，若使用开发构建，可加 `--manager /path/to/target/dm` 指定自己准备的目标平台程序。包含本地执行名或待探测版本的 v3 包需要 dm 0.2.2 或更高版本。把目录复制到目标机后，在目录内运行：
+
+```sh
+sha256sum -c SHA256SUMS
+./dm install --offline .
+./dm list
+```
+
+普通清单和离线包都保留 `rename` 或 `install --as` 设置的执行名。清单指定的名称与目标机已有设置不同时，使用 `--replace` 才会覆盖。旧清单和未指定本地执行名的记录会保留目标机的已有命名。若目标机的其他插件占用了清单指定的执行名，恢复会在安装前列出冲突 ID。用 `dm rename` 调整命名后可重新运行原命令。恢复会先让出下一项所需的命令名。同一批仅改名的插件可以互换名称。如果循环命名依赖涉及程序替换，错误信息会列出涉及的插件和可执行的临时改名命令。
+
+**跨平台准备单个插件。** 在联网的 Mac 上为 Linux x86_64 主机下载插件时，将 `OWNER/REPO` 换成已发布对应平台插件的仓库。目标主机需另备与其平台匹配的 dm 管理器。将输出文件带到目标主机后运行第二条命令。
+
+```sh
+dm download --release OWNER/REPO --target x86_64-unknown-linux-gnu --output plugin-linux
+dm install ./plugin-linux
 ```
 
 `download` 校验发行文件并取出插件程序，不在下载机执行。单文件安装登记为本地来源。Release 资产名应以 `-<target>`、`-<target>.exe`、`-<target>.tar.gz` 或 `-<target>.zip` 结尾，每个平台需能唯一匹配。压缩包支持 `<程序>[-<标签>]-<target>` 的命名，在根目录或同名顶层目录中放置程序。读取 ZIP 需要下载机提供 `unzip`。支持 GitHub 资产的 SHA-256 digest 和发布者的 `SHA256SUMS`；两者都有时均须匹配。

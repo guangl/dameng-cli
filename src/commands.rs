@@ -1,7 +1,7 @@
 use crate::catalog::{self, Catalog, GitBuild, Source};
 use crate::cli::{Action, ConfigPath, InfoFormat};
 use crate::config::Config;
-use crate::{blocking, dispatch, install, release, transfer, updates};
+use crate::{blocking, discovery, dispatch, install, release, transfer, updates};
 use anyhow::{Context, Result, ensure};
 
 pub async fn execute(
@@ -47,12 +47,38 @@ pub async fn execute(
         Action::Export {
             destination,
             bundle,
-        } => blocking(move || transfer::export(&config, &destination, bundle)).await?,
+            target,
+            plugins,
+            manager,
+        } => {
+            if let Some(target) = target {
+                transfer::release_bundle(
+                    &config,
+                    &destination,
+                    &target,
+                    plugins,
+                    manager.as_deref(),
+                )
+                .await?;
+            } else {
+                blocking(move || transfer::export(&config, &destination, bundle)).await?;
+            }
+        }
         Action::Restore {
             manifest,
             files_dir,
             replace,
-        } => transfer::restore(&config, &manifest, false, files_dir.as_deref(), replace).await?,
+        } => {
+            transfer::restore(
+                &config,
+                &manifest,
+                false,
+                files_dir.as_deref(),
+                replace,
+                home.as_deref(),
+            )
+            .await?
+        }
         Action::Download {
             release: repo,
             target,
@@ -82,19 +108,15 @@ pub async fn execute(
             replace,
         } => {
             if let Some(path) = offline {
-                return transfer::restore(&config, &path, true, None, replace).await;
+                return transfer::restore(&config, &path, true, None, replace, home.as_deref())
+                    .await;
             }
             let requested_id = file
                 .as_ref()
                 .and_then(|path| path.to_str())
                 .filter(|value| value.starts_with('@') && value.contains('/'));
             let (mut candidate, origin) = if let Some(id) = requested_id {
-                catalog::validate_id(id)?;
-                let repo = match id {
-                    "@guangl/upgrade-remind" => "guangl/dm-upgrade-remind",
-                    "@guangl/sqllog2db" => "guangl/dm-database-sqllog2db",
-                    _ => &id[1..],
-                };
+                let repo = release::repo_for_id(id)?;
                 let (candidate, origin) =
                     release::prepare(&config.plugins, repo, None, None).await?;
                 ensure!(
@@ -133,19 +155,26 @@ pub async fn execute(
                 )
             };
             candidate.info.local_command = local_command;
-            let id = candidate
+            let info = candidate
                 .publish(&config, origin, install::Publish::Install { replace })
                 .await?;
-            println!("已安装 {id}");
+            println!("已安装 {}", info.id);
+            install::print_example(&config, &info, home.as_deref());
         }
+        Action::Rollback { id } => blocking(move || install::rollback(&config, &id)).await?,
         Action::Remove { id } => {
             install::remove(&config, &id).await?;
             log::info!("已移除 {id}");
             println!("已移除 {id}");
         }
+        Action::Search { keywords } => discovery::search(&keywords),
         Action::List => {
+            use std::io::{self, IsTerminal};
             let items = blocking(move || Catalog::read(&config.data)?.list()).await?;
             println!("ID\t来源\t版本\t名称\t说明\t命令");
+            if items.is_empty() && io::stdout().is_terminal() && io::stderr().is_terminal() {
+                discovery::print_getting_started();
+            }
             for (p, origin) in items {
                 println!(
                     "{}\t{origin}\t{}\t{}\t{}\t{}",

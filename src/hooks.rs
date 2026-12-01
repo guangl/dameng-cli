@@ -32,8 +32,9 @@ pub fn lock(data: &Path, id: &str) -> Result<File> {
         .truncate(false)
         .write(true)
         .open(path)?;
-    lock.try_lock()
-        .with_context(|| format!("无法锁定插件 {id}，请在其他安装、升级或移除操作结束后重试"))?;
+    lock.try_lock().with_context(|| {
+        format!("无法锁定插件 {id}，请在其他安装、升级、回退或移除操作结束后重试")
+    })?;
     Ok(lock)
 }
 

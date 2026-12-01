@@ -50,7 +50,32 @@ fn install_binary_and_manage_lifecycle() {
             .arg(&binary),
     );
     let path = binary.to_str().unwrap();
-    call(dir, &["install", path], true);
+    let installed = call(dir, &["install", path, "--as", "logs"], true);
+    assert!(installed.contains("dm logs --help"));
+    assert!(call(dir, &["logs", "--help"], true).contains("sample.log"));
+    assert!(call(dir, &["logs", "-h"], true).contains("UTF-8"));
+    #[cfg(unix)]
+    {
+        let home = "user's dm home";
+        let installed = call(
+            dir,
+            &["--home", home, "install", path, "--as", "log-count"],
+            true,
+        );
+        let command = installed
+            .lines()
+            .find_map(|line| line.strip_prefix("用法示例：dm "))
+            .unwrap();
+        let help = checked(
+            Command::new("sh")
+                .current_dir(dir)
+                .env("DM_BINARY", env!("CARGO_BIN_EXE_dm"))
+                .arg("-c")
+                .arg(format!(r#""$DM_BINARY" {command}"#)),
+        );
+        assert!(help.contains("sample.log"));
+    }
+    assert!(call(dir, &["install", path, "--replace"], true).contains("dm logs --help"));
     call(dir, &["install", path], false);
     assert!(call(dir, &["list"], true).contains("@guangl/log-levels\tfile\t1.0"));
     // Release download clients may save binaries without execute permission.
@@ -95,7 +120,7 @@ fn install_binary_and_manage_lifecycle() {
     call(dir, &["upgrade", "-n"], false);
     call(dir, &["update"], false);
     assert!(call(dir, &["list"], true).contains("@guangl/log-levels\tfile\t2.0"));
-    assert_eq!(fs::read_dir(dir.join("bin")).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(dir.join("bin")).unwrap().count(), 2);
     call(dir, &["remove", "@guangl/log-levels"], true);
     call(dir, &["show", "@guangl/log-levels"], false);
     assert!(
@@ -510,9 +535,10 @@ fn xdg_paths_and_plugin_lifecycle_use_separate_storage() {
     assert!(cmd(&["upgrade", "--dry-run"]).contains("1.0 → 2.0"));
     assert!(original.exists());
     assert!(cmd(&["upgrade"]).contains("已升级"));
-    assert!(!original.exists());
-    let replacement = plugin_file();
-    assert_eq!(installed_path(), replacement);
+    assert!(original.is_file());
+    let replacement = installed_path();
+    assert_eq!(replacement.parent(), Some(plugins.as_path()));
+    assert_ne!(original, replacement);
     assert!(checked(Command::new(&replacement).arg("--dameng-plugin-info")).contains("2.0"));
     assert!(cmd(&["show", "@guangl/log-levels"]).contains("2.0"));
     cmd(&["remove", "@guangl/log-levels"]);
@@ -520,6 +546,48 @@ fn xdg_paths_and_plugin_lifecycle_use_separate_storage() {
     assert_eq!(fs::read_dir(&plugins).unwrap().count(), 0);
     assert_eq!(fs::read_to_string(other_data).unwrap(), "keep");
     assert_eq!(cmd(&["list"]).lines().count(), 1);
+}
+
+#[test]
+fn search_offline_leaves_installed_list_unchanged() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let search = |keywords: &[&str]| {
+        let out = cli(dir)
+            .env("PATH", "")
+            .arg("search")
+            .args(keywords)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+    let (all, _) = search(&[]);
+    assert!(all.contains("@guangl/upgrade-remind"));
+    assert!(all.contains("@guangl/sqllog2db"));
+    let (matched, _) = search(&["SqL", "日志"]);
+    assert!(matched.contains("dm install --github guangl/dm-database-sqllog2db --bin sqllog2db"));
+    assert!(!matched.contains("upgrade-remind"));
+    let (matched, _) = search(&["升级 参数"]);
+    assert!(matched.contains("dm install --github guangl/dm-upgrade-remind --bin upgrade-remind"));
+    assert!(!matched.contains("sqllog2db"));
+    let (missing, explanation) = search(&["升级", "日志"]);
+    assert!(missing.is_empty());
+    assert!(explanation.contains("dm search"));
+    assert!(!dir.join("plugins.duckdb").exists());
+    for args in [vec![], vec!["list"]] {
+        let output = cli(dir).args(args).output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8(output.stdout).unwrap().lines().count(), 1);
+        assert!(output.stderr.is_empty());
+    }
 }
 
 #[test]
@@ -649,7 +717,9 @@ printf '%s %s %s\n' "$2" "$DM_PLUGIN_VERSION" "${DM_PLUGIN_PREVIOUS_VERSION:-non
     assert!(call(dir, &["list"], true).contains("sample\tfile\t1"));
     fs::remove_file(fail("pre_upgrade")).unwrap();
     fs::write(fail("post_upgrade"), "").unwrap();
-    assert!(call(dir, &["upgrade"], false).contains("2 已安装"));
+    let post_error = call(dir, &["upgrade"], false);
+    assert!(post_error.contains("2 已安装"));
+    assert!(post_error.contains("dm rollback @test/sample"));
     assert!(call(dir, &["list"], true).contains("sample\tfile\t2"));
     assert!(events().ends_with("pre_upgrade 2 1\npre_upgrade 2 1\npost_upgrade 2 1\n"));
 
@@ -689,6 +759,7 @@ fn json_plugin_metadata_round_trips_through_show() {
     let info = serde_json::json!({
         "api_version": 1, "id": "@test/sample", "version": "1.0",
         "name": "示例", "description": "format test",
+        "example": "report --last 10",
         "hooks": ["pre_remove"],
         "config": {"enabled": {"description": "开关", "default": true}}
     });
@@ -706,6 +777,15 @@ fn json_plugin_metadata_round_trips_through_show() {
     ))
     .unwrap();
     assert_eq!(toml["config"]["enabled"]["default"].as_bool(), Some(true));
+    let malformed = info
+        .to_string()
+        .replace("report --last 10", r"report\n--last 10");
+    fs::write(
+        &script,
+        format!("#!/bin/sh\nprintf '%s\\n' '{malformed}'\n"),
+    )
+    .unwrap();
+    assert!(call(dir, &["install", "plugin", "--replace"], false).contains("非空单行参数文本"));
     call(dir, &["show", "@test/sample", "--format", "csv"], false);
     call(
         dir,
