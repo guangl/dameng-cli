@@ -7,8 +7,6 @@ use anyhow::{Context, Result, ensure};
 use duckdb::{Connection, OptionalExt, Row, params};
 use serde::{Deserialize, Serialize};
 
-use crate::builtin;
-
 #[derive(Serialize, Deserialize, Clone)]
 pub struct PluginInfo {
     pub api_version: u32,
@@ -67,6 +65,7 @@ pub struct Installed {
     pub index: Option<SourceIndex>,
 }
 
+const SCHEMA_VERSION: u32 = 2;
 pub const DATABASE: &str = "plugins.duckdb";
 const INFO: &str = "id, api_version, name, description, version";
 const INSTALLED: &str = "id, api_version, name, description, version, source, executable,
@@ -116,7 +115,6 @@ fn installed_row(r: &Row<'_>) -> duckdb::Result<Installed> {
 impl Installed {
     fn validate(&self) -> Result<()> {
         self.info.validate()?;
-        ensure!(builtin::find(&self.info.id).is_none(), "插件记录 ID 冲突");
         ensure!(
             Path::new(&self.executable)
                 .file_name()
@@ -175,24 +173,20 @@ impl Catalog {
     pub fn read(dir: &Path) -> Result<Self> {
         if dir.join(DATABASE).try_exists()? {
             let db = Self::connect(dir, true)?;
-            if db.builtin_version()?.as_deref() == Some(env!("CARGO_PKG_VERSION")) {
+            if db.schema_version()? == Some(SCHEMA_VERSION) {
                 return Ok(db);
             }
         }
         Self::open(dir)
     }
 
-    fn builtin_version(&self) -> Result<Option<String>> {
-        let stamp = self.conn.query_row(
-            "SELECT schema_version, builtin_version FROM dm_catalog_meta",
-            [],
-            |r| Ok((r.get::<_, u32>(0)?, r.get::<_, String>(1)?)),
-        );
-        match stamp {
-            Ok((schema, release)) => {
-                ensure!(schema == 1, "不支持插件数据库结构版本 {schema}");
-                Ok(Some(release))
-            }
+    fn schema_version(&self) -> Result<Option<u32>> {
+        match self
+            .conn
+            .query_row("SELECT schema_version FROM dm_catalog_meta", [], |r| {
+                r.get(0)
+            }) {
+            Ok(version) => Ok(Some(version)),
             Err(err) => {
                 let exists: bool = self.conn.query_row(
                     "SELECT EXISTS(SELECT 1 FROM duckdb_tables()
@@ -210,17 +204,30 @@ impl Catalog {
 
     pub fn open(dir: &Path) -> Result<Self> {
         let mut db = Self::connect(dir, false)?;
-        let previous = db.builtin_version()?;
-        if previous.as_deref() != Some(env!("CARGO_PKG_VERSION")) {
-            db.initialize(dir, previous.is_none())?;
+        match db.schema_version()? {
+            Some(SCHEMA_VERSION) => {}
+            Some(1) => db.initialize(dir, true)?,
+            None => db.initialize(dir, false)?,
+            Some(version) => anyhow::bail!("不支持插件数据库结构版本 {version}"),
         }
         Ok(db)
     }
 
-    fn initialize(&mut self, dir: &Path, first_use: bool) -> Result<()> {
+    fn initialize(&mut self, dir: &Path, migrate_v1: bool) -> Result<()> {
         let tx = self.conn.transaction()?;
-        if first_use {
-            tx.execute_batch(include_str!("catalog.sql"))?;
+        if migrate_v1 {
+            tx.execute_batch(
+                "ALTER TABLE plugins RENAME TO plugins_v1;
+                              DROP TABLE dm_catalog_meta;",
+            )?;
+        }
+        tx.execute_batch(include_str!("catalog.sql"))?;
+        if migrate_v1 {
+            tx.execute_batch(
+                "INSERT INTO plugins BY NAME SELECT * FROM plugins_v1 WHERE origin <> 'builtin';
+                              DROP TABLE plugins_v1;",
+            )?;
+        } else {
             #[derive(Deserialize)]
             struct LegacyCatalog {
                 custom: BTreeMap<String, Installed>,
@@ -239,32 +246,20 @@ impl Catalog {
                 Err(e) => return Err(e.into()),
             }
         }
-        tx.execute("DELETE FROM plugins WHERE origin='builtin'", [])?;
-        for plugin in builtin::PLUGINS {
-            let p = plugin.info();
-            tx.execute(
-                "INSERT INTO plugins (id,api_version,name,description,version,origin)
-                      VALUES (?,?,?,?,?,'builtin')",
-                params![p.id, p.api_version, p.name, p.description, p.version],
-            )?;
-        }
-        tx.execute(
-            "INSERT OR REPLACE INTO dm_catalog_meta VALUES (1,?)",
-            [env!("CARGO_PKG_VERSION")],
-        )?;
+        tx.execute("INSERT INTO dm_catalog_meta VALUES (?)", [SCHEMA_VERSION])?;
         tx.commit()?;
         Ok(())
     }
 
     pub fn list(&self) -> Result<Vec<(PluginInfo, String)>> {
-        let mut q = self.conn.prepare(&format!(
-            "SELECT {INFO},origin FROM plugins ORDER BY origin <> 'builtin',id"
-        ))?;
+        let mut q = self
+            .conn
+            .prepare(&format!("SELECT {INFO},origin FROM plugins ORDER BY id"))?;
         Ok(q.query_map([], |r| Ok((info_row(r)?, r.get(5)?)))?
             .collect::<duckdb::Result<_>>()?)
     }
 
-    pub fn show(&self, id: &str) -> Result<(PluginInfo, Option<String>)> {
+    pub fn show(&self, id: &str) -> Result<(PluginInfo, String)> {
         self.conn
             .query_row(
                 &format!("SELECT {INFO},source FROM plugins WHERE id=?"),
@@ -279,7 +274,7 @@ impl Catalog {
         let plugin = self
             .conn
             .query_row(
-                &format!("SELECT {INSTALLED} FROM plugins WHERE id=? AND origin<>'builtin'"),
+                &format!("SELECT {INSTALLED} FROM plugins WHERE id=?"),
                 [id],
                 installed_row,
             )
@@ -291,9 +286,9 @@ impl Catalog {
     }
 
     pub fn all_installed(&self) -> Result<Vec<Installed>> {
-        let mut q = self.conn.prepare(&format!(
-            "SELECT {INSTALLED} FROM plugins WHERE origin<>'builtin' ORDER BY id"
-        ))?;
+        let mut q = self
+            .conn
+            .prepare(&format!("SELECT {INSTALLED} FROM plugins ORDER BY id"))?;
         let rows = q
             .query_map([], installed_row)?
             .collect::<duckdb::Result<Vec<_>>>()?;

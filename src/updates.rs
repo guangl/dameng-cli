@@ -1,6 +1,6 @@
 use crate::catalog::{Catalog, GitBuild, Installed, SourceIndex};
 use crate::config::{Config, Level};
-use crate::{builtin, install};
+use crate::install;
 use anyhow::{Context, Result, ensure};
 use duckdb::params;
 use semver::Version;
@@ -233,14 +233,10 @@ pub fn process(config: &Config, ids: &[String], operation: Operation) -> Result<
         } else {
             let mut selected = Vec::new();
             for id in ids.iter().collect::<BTreeSet<_>>() {
-                if builtin::find(id).is_some() {
-                    println!("{id} 随 dm-cli 一起更新");
-                } else {
-                    selected.push(
-                        db.installed(id)?
-                            .with_context(|| format!("找不到插件 {id}"))?,
-                    );
-                }
+                selected.push(
+                    db.installed(id)?
+                        .with_context(|| format!("找不到插件 {id}"))?,
+                );
             }
             selected
         }

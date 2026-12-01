@@ -1,0 +1,4 @@
+title: dm-cli 插件开发文档
+description: 开发、安装和发布达梦数据库的 Rust 命令行插件
+theme: jekyll-theme-minimal
+lang: zh-CN
