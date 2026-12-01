@@ -63,19 +63,54 @@ level = "info"
 
 `info` 记录操作结果和错误，`error` 仅记录错误，`off` 关闭文件日志。修改配置后下次调用即生效。`plugin_dir` 指向包含插件清单和二进制文件的目录；切换这个值会切换管理的插件集合。
 
-## 编写 Rust 插件
+## Rust 插件适配协议 v1
 
-[日志统计示例](examples/log-levels/src/main.rs) 是一个可独立编译的 Rust 程序，演示了不连接数据库的运维功能。管理器安装插件时会以 `--dameng-plugin-info` 参数启动程序。插件需支持离线响应，将以下格式的 UTF-8 TOML 写入标准输出，并以状态码 0 退出。
+插件交付为独立的 Rust 可执行文件。给现有程序增加一个 `--dameng-plugin-info` 参数，在加载业务配置、连接数据库或要求用户输入之前处理它。管理器会把程序复制到自己的目录再调用，因此这个入口应能在任意工作目录下离线运行。
 
-```toml
-api_version = 1
+收到该参数时，把一份 UTF-8 编码的 TOML 文档写到标准输出，成功后以退出码 0 结束。诊断信息写到标准错误；失败时返回非零退出码。以下五个字段均位于 TOML 顶层，且全部必填。
+
+| 字段 | TOML 类型 | 约束与用途 |
+| --- | --- | --- |
+| `api_version` | 整数 | 协议版本，当前取值为 `1`。 |
+| `id` | 字符串 | 插件的唯一标识，匹配 `^[a-z0-9][a-z0-9_-]*$`。同一插件升级时保持不变。内置保留 ID 为 `instance`、`sessions`、`tablespaces`、`user-tables`。 |
+| `name` | 字符串 | 供列表展示的名称，可使用中文。 |
+| `description` | 字符串 | 一句话描述插件的用途，可使用中文。 |
+| `version` | 字符串 | 插件自身的发布版本。建议直接取 Cargo 包版本，如 `"1.2.3"`。本地二进制升级按语义化版本比较，也接受 `"1"`、`"1.2"` 这样的纯数字简写。 |
+
+`name`、`description` 和 `version` 均须包含非空白字符，并且不能含换行、制表符等控制字符。管理器自行记录来源、安装路径、Git 提交和更新索引。
+
+下面的 Rust 片段可以放在现有 `main` 函数开头（示例假设 `main` 返回 `()`）。更改包版本后重新编译，输出的 `version` 会自动更新。
+
+```rust
+if std::env::args_os().nth(1).as_deref()
+    == Some(std::ffi::OsStr::new("--dameng-plugin-info"))
+{
+    println!(
+        r#"api_version = 1
 id = "log-levels"
 name = "日志级别统计"
-description = "按行统计含 ERROR 或 WARN 级别标记的日志"
-version = "0.1.0"
+description = "按行统计达梦日志中的错误和警告"
+version = "{}""#,
+        env!("CARGO_PKG_VERSION")
+    );
+    return;
+}
 ```
 
-ID 以小写字母或数字开头，可包含连字符和下划线。同一插件发布新版本时保留 ID。需要访问 DM8 的插件可以自行引入 Rust 数据库驱动。
+**发布方式。** 本地安装提供适用于目标操作系统和 CPU 架构的可执行文件。若要通过 `upgrade` 更新，将同一 ID、较高版本的程序放回原安装路径。GitHub 源码安装需要可通过 `cargo install --git` 构建的二进制 crate；工作区可用 `--package`、`--bin` 选定一个程序。GitHub 默认分支按提交检测更新，显式固定的 `--rev` 会跳过自动升级。
+
+**适配验收。** 以下命令从管理器仓库根目录编译示例，使用临时插件目录验证安装、元数据读取与更新预览。应看到 ID 为 `log-levels`，且刚安装的版本已是最新。[完整 Rust 示例](examples/log-levels/src/main.rs)
+
+```sh
+cargo build --release --locked --manifest-path examples/log-levels/Cargo.toml
+plugin=examples/log-levels/target/release/log-levels
+"$plugin" --dameng-plugin-info
+plugin_test_dir=$(mktemp -d)
+dm-cli --home "$plugin_test_dir" install "$plugin"
+dm-cli --home "$plugin_test_dir" show log-levels
+dm-cli --home "$plugin_test_dir" update
+dm-cli --home "$plugin_test_dir" upgrade --dry-run log-levels
+```
 
 ## 内置插件目录
 
