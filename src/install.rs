@@ -4,7 +4,6 @@ use std::process::Command;
 
 use anyhow::{Context, Result, ensure};
 
-use crate::builtin;
 use crate::catalog::{self, Catalog, GitBuild, Installed, PluginInfo};
 use tempfile::TempPath;
 
@@ -93,7 +92,6 @@ fn read_info(path: &Path) -> Result<PluginInfo> {
     let info: PluginInfo =
         toml::from_str(std::str::from_utf8(&output.stdout)?).context("无效的插件元数据")?;
     info.validate()?;
-    ensure!(builtin::find(&info.id).is_none(), "{} 为内置插件", info.id);
     Ok(info)
 }
 
@@ -187,13 +185,11 @@ impl Candidate {
 }
 
 pub fn remove(dir: &Path, id: &str) -> Result<()> {
-    ensure!(builtin::find(id).is_none(), "内置目录项随 dm-cli 一起安装");
     let db = Catalog::open(dir)?;
     let old = db
         .installed(id)?
         .with_context(|| format!("找不到插件 {id}"))?;
-    db.conn
-        .execute("DELETE FROM plugins WHERE id=? AND origin<>'builtin'", [id])?;
+    db.conn.execute("DELETE FROM plugins WHERE id=?", [id])?;
     discard(catalog::bin_dir(dir).join(old.executable));
     Ok(())
 }

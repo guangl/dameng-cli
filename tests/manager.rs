@@ -52,7 +52,7 @@ fn install_binary_and_manage_lifecycle() {
     let path = binary.to_str().unwrap();
     call(dir, &["install", path], true);
     call(dir, &["install", path], false);
-    assert!(call(dir, &["list"], true).contains("log-levels\t自定义\t1.0"));
+    assert!(call(dir, &["list"], true).contains("log-levels\tfile\t1.0"));
     // Release download clients may save binaries without execute permission.
     #[cfg(unix)]
     {
@@ -71,11 +71,11 @@ fn install_binary_and_manage_lifecycle() {
     assert!(call(dir, &["upgrade", "-n"], true).contains("已是最新版本 1.0"));
     call(dir, &["update", "log-levels"], false);
     assert!(call(dir, &["update"], true).contains("1.0 → 2.0"));
-    assert!(call(dir, &["upgrade", "-n", "log-levels", "instance"], true).contains("1.0 → 2.0"));
+    assert!(call(dir, &["upgrade", "-n", "log-levels"], true).contains("1.0 → 2.0"));
     call(dir, &["upgrade", "log-levels", "missing-plugin"], false);
     assert!(call(dir, &["show", "log-levels"], true).contains("1.0"));
     assert!(call(dir, &["upgrade"], true).contains("已升级"));
-    assert!(call(dir, &["list"], true).contains("log-levels\t自定义\t2.0"));
+    assert!(call(dir, &["list"], true).contains("log-levels\tfile\t2.0"));
     fs::write(&binary, "invalid").unwrap();
     call(dir, &["install", path, "--replace"], false);
     fs::remove_file(&binary).unwrap();
@@ -87,7 +87,7 @@ fn install_binary_and_manage_lifecycle() {
         .unwrap();
     call(dir, &["upgrade", "-n"], false);
     call(dir, &["update"], false);
-    assert!(call(dir, &["list"], true).contains("log-levels\t自定义\t2.0"));
+    assert!(call(dir, &["list"], true).contains("log-levels\tfile\t2.0"));
     assert_eq!(fs::read_dir(dir.join("bin")).unwrap().count(), 1);
     call(dir, &["remove", "log-levels"], true);
     call(dir, &["show", "log-levels"], false);
@@ -341,7 +341,7 @@ latest = "new-commit"
     fs::write(&path, record.replace("plugin-legacy", "../outside")).unwrap();
     call(dir, &["list"], false);
     fs::write(&path, record).unwrap();
-    assert!(call(dir, &["list"], true).contains("legacy\t自定义\t1.0"));
+    assert!(call(dir, &["list"], true).contains("legacy\tgithub\t1.0"));
     {
         let readonly = duckdb::Config::default()
             .access_mode(duckdb::AccessMode::ReadOnly)
@@ -366,16 +366,68 @@ latest = "new-commit"
             )
         );
         assert_eq!(
-            db.query_row(
-                "SELECT count(*) FROM plugins WHERE origin='builtin'",
-                [],
-                |r| r.get::<_, i64>(0)
-            )
-            .unwrap(),
-            4
+            db.query_row("SELECT count(*) FROM plugins", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
         );
     }
     call(dir, &["remove", "legacy"], true);
     assert_eq!(fs::read_to_string(&path).unwrap(), record);
     call(dir, &["show", "legacy"], false);
+}
+
+#[test]
+fn empty_catalog_and_v1_migration_keep_only_installed_plugins() {
+    let temp = tempfile::tempdir().unwrap();
+    let fresh = temp.path().join("fresh");
+    fs::create_dir(&fresh).unwrap();
+    assert_eq!(call(&fresh, &["list"], true).lines().count(), 1);
+
+    let dir = temp.path();
+    {
+        let db = duckdb::Connection::open(dir.join("plugins.duckdb")).unwrap();
+        db.execute_batch(include_str!("fixtures/catalog-v1.sql"))
+            .unwrap();
+        db.execute_batch("INSERT INTO dm_catalog_meta VALUES (1, '0.1.0');
+            INSERT INTO plugins (id,api_version,name,description,version,origin)
+            VALUES ('instance',1,'instance','old','0.1','builtin'),
+                   ('sessions',1,'sessions','old','0.1','builtin'),
+                   ('tablespaces',1,'tablespaces','old','0.1','builtin'),
+                   ('user-tables',1,'tables','old','0.1','builtin');
+            INSERT INTO plugins (id,api_version,name,description,version,origin,source,executable,checked_at,latest)
+            VALUES ('keep',1,'keep','installed','1.0','file','/some/source','plugin-existing',100,'1.0');").unwrap();
+    }
+    for _ in 0..2 {
+        let list = call(dir, &["list"], true);
+        assert_eq!(list.lines().count(), 2);
+        assert!(list.contains("keep\tfile\t1.0"));
+        call(dir, &["show", "instance"], false);
+    }
+    let bin = dir.join(format!("instance{}", std::env::consts::EXE_SUFFIX));
+    let source = dir.join("plugin.rs");
+    fs::write(
+        &source,
+        fs::read_to_string(example().join("src/main.rs"))
+            .unwrap()
+            .replace("log-levels", "instance"),
+    )
+    .unwrap();
+    checked(
+        Command::new("rustc")
+            .env("CARGO_PKG_VERSION", "1.0.0")
+            .arg(source)
+            .arg("-o")
+            .arg(&bin),
+    );
+    call(dir, &["install", bin.to_str().unwrap()], true);
+    assert!(call(dir, &["show", "instance"], true).contains("1.0.0"));
+    call(dir, &["remove", "instance"], true);
+    let db = duckdb::Connection::open(dir.join("plugins.duckdb")).unwrap();
+    assert_eq!(
+        db.query_row("SELECT checked_at FROM plugins WHERE id='keep'", [], |r| {
+            r.get::<_, u64>(0)
+        })
+        .unwrap(),
+        100
+    );
 }

@@ -1,12 +1,19 @@
+---
+layout: default
+title: GitHub 仓库、验证与发布
+---
+
 # GitHub 仓库、验证与发布
+
+[插件开发教程](index.md) · [命令参考](commands.md)
 
 本仓库发布管理器 `dm-cli`。插件可独立建仓，以自己的 Rust 包名、版本、业务命令和 GitHub Release 发布。下面以 `OWNER/log-levels` 表示插件仓库；执行命令前请换成实际仓库名。
 
 ## 准备仓库
 
-管理器仓库已包含 Cargo 源码、锁文件、集成测试和 Actions 工作流。要创建独立插件仓库，可把 `examples/log-levels/` 下的 `Cargo.toml`、`Cargo.lock`、`src/` 和 `README.md` 放到新仓库根目录。插件 README 应写明业务命令、参数名和类型、必填项和默认值、输入输出、退出码，并给出一组可以复现的输入和预期输出。[插件命令文档示例](../examples/log-levels/README.md)
+管理器仓库已包含 Cargo 源码、锁文件、集成测试和 Actions 工作流。要创建独立插件仓库，可把 `examples/log-levels/` 下的 `Cargo.toml`、`Cargo.lock`、`src/` 和 `README.md` 放到新仓库根目录。插件 README 应写明业务命令、参数名和类型、必填项和默认值、输入输出、退出码，并给出一组可以复现的输入和预期输出。[插件命令文档示例](https://github.com/guangl/dm-cli/blob/main/examples/log-levels/README.md)
 
-将本项目的工作流复制到插件仓库的同一路径 `.github/workflows/ci-release.yml`，按插件实际名称调整开头的环境变量。工作区中的包名和二进制名可以不同。[工作流文件](../.github/workflows/ci-release.yml)
+将本项目的工作流复制到插件仓库的同一路径 `.github/workflows/ci-release.yml`，按插件实际名称调整开头的环境变量。工作区中的包名和二进制名可以不同。[工作流文件](https://github.com/guangl/dm-cli/blob/main/.github/workflows/ci-release.yml)
 
 ```yaml
 env:

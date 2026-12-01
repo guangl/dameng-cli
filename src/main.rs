@@ -1,4 +1,3 @@
-mod builtin;
 mod catalog;
 mod config;
 mod install;
@@ -152,13 +151,8 @@ fn execute(config: &Config, action: Action) -> Result<()> {
             let items = Catalog::read(dir)?.list()?;
             println!("ID\t来源\t版本\t名称\t说明");
             for (p, origin) in items {
-                let source = if origin == "builtin" {
-                    "内置"
-                } else {
-                    "自定义"
-                };
                 println!(
-                    "{}\t{source}\t{}\t{}\t{}",
+                    "{}\t{origin}\t{}\t{}\t{}",
                     p.id, p.version, p.name, p.description
                 );
             }
@@ -166,9 +160,7 @@ fn execute(config: &Config, action: Action) -> Result<()> {
         Action::Show { id } => {
             let (info, source) = Catalog::read(dir)?.show(&id)?;
             print!("{}", toml::to_string_pretty(&info)?);
-            if let Some(source) = source {
-                println!("source = {}", toml::Value::String(source));
-            }
+            println!("source = {}", toml::Value::String(source));
         }
     }
     Ok(())

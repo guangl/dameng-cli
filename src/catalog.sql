@@ -1,6 +1,5 @@
 CREATE TABLE dm_catalog_meta (
-    schema_version UINTEGER PRIMARY KEY,
-    builtin_version VARCHAR NOT NULL
+    schema_version UINTEGER PRIMARY KEY
 );
 
 CREATE TABLE plugins (
@@ -9,15 +8,13 @@ CREATE TABLE plugins (
     name VARCHAR NOT NULL,
     description VARCHAR NOT NULL,
     version VARCHAR NOT NULL,
-    origin VARCHAR NOT NULL CHECK (origin IN ('builtin', 'github', 'file')),
-    source VARCHAR,
-    executable VARCHAR,
+    origin VARCHAR NOT NULL CHECK (origin IN ('github', 'file')),
+    source VARCHAR NOT NULL,
+    executable VARCHAR NOT NULL,
     revision VARCHAR,
     package VARCHAR,
     bin VARCHAR,
     checked_at UBIGINT,
     latest VARCHAR,
-    CHECK ((checked_at IS NULL) = (latest IS NULL)),
-    CHECK ((origin = 'builtin' AND source IS NULL AND executable IS NULL) OR
-           (origin <> 'builtin' AND source IS NOT NULL AND executable IS NOT NULL))
+    CHECK ((checked_at IS NULL) = (latest IS NULL))
 );

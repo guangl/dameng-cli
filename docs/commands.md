@@ -1,11 +1,18 @@
+---
+layout: default
+title: dm-cli 命令与参数
+---
+
 # dm-cli 命令与参数
+
+[插件开发教程](index.md) · [GitHub 发布指南](github.md)
 
 `dm-cli [--home DIR] [命令]`。直接输入 `dm-cli` 等同于 `dm-cli list`。尖括号表示必填值，方括号表示可省略，示例中的 `OWNER/REPO` 和 `COMMIT` 需要换成具体仓库和提交。
 
 | 命令 | 参数和行为 |
 | --- | --- |
-| `dm-cli list` | 列出内置目录项和已安装的自定义插件，显示 ID、来源类别、版本、名称及说明。 |
-| `dm-cli show <ID>` | 输出指定插件的 TOML 元数据。自定义插件另含安装来源 `source`。 |
+| `dm-cli list` | 列出已安装的插件，显示 ID、来源类别、版本、名称及说明。 |
+| `dm-cli show <ID>` | 输出指定插件的 TOML 元数据。其中包含安装来源 `source`。 |
 | `dm-cli install <FILE> [--replace]` | 复制当前平台的插件可执行文件，调用其元数据入口，并以插件返回的 ID 登记。 |
 | `dm-cli install --github <OWNER/REPO> [--rev COMMIT] [--package PACKAGE] [--bin BIN] [--replace]` | 通过 Cargo 从 GitHub 编译并安装一个插件。 |
 | `dm-cli update`、`dm-cli up` | 刷新全部已登记自定义插件的来源索引。用法中没有 ID 参数。 |
@@ -28,7 +35,7 @@
 | `install` | `--replace` | 替换已有的同 ID 自定义插件，并登记本次来源和构建选项。默认遇到重复 ID 会报错。 |
 | `upgrade` | `-n, --dry-run` | 显示可升级项；预览时也会按需刷新索引。默认直接执行升级。 |
 
-安装本地二进制需要可执行文件与本机系统和架构匹配；从 GitHub 构建还需要 Git、Cargo 和 Rust 工具链。管理器目录中的 `config.toml` 支持 `plugin_dir`、`log.file`、`log.level`。插件的更新比较规则、日志级别和配置样例见[项目说明](../README.md)。
+安装本地二进制需要可执行文件与本机系统和架构匹配；从 GitHub 构建还需要 Git、Cargo 和 Rust 工具链。管理器目录中的 `config.toml` 支持 `plugin_dir`、`log.file`、`log.level`。插件的更新比较规则、日志级别和配置样例见[项目说明](https://github.com/guangl/dm-cli/blob/main/README.md)。
 
 ## 从安装到升级
 

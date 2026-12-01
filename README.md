@@ -1,9 +1,10 @@
 # 达梦数据库 Rust 插件管理器
 
-`dm-cli` 提供内置插件目录，并管理独立编译的 Rust 插件程序。运行 `cargo install --path . --locked` 安装管理器，安装后，在任意目录运行 `dm-cli` 即可查看插件列表。
+`dm-cli` 管理独立编译的 Rust 插件程序，初始列表为空。运行 `cargo install --path . --locked` 安装管理器，安装后，在任意目录运行 `dm-cli` 即可查看插件列表。
 
 | 使用场景 | 文档 |
 | --- | --- |
+| 从零编写、验证和升级一个 Rust 插件 | [在线开发文档](https://guangl.github.io/dm-cli/) · [仓库内阅读](docs/index.md) |
 | 查找命令、参数、默认行为和退出码 | [dm-cli 命令参考](docs/commands.md) |
 | 为独立 Rust 插件编写使用说明 | [log-levels 命令与参数示例](examples/log-levels/README.md) |
 | 建立 GitHub 仓库、验证 PR、发布二进制和升级 | [GitHub 仓库与发布流程](docs/github.md) |
@@ -51,7 +52,6 @@ dm-cli upgrade plugin1 plugin2 # 仅升级指定插件
 | GitHub 默认分支 | 比较已安装的提交与远端 HEAD。升级时用原来的包和二进制目标编译指定提交。 |
 | GitHub 固定提交 | 保留 `--rev` 固定的版本。要换提交，使用 `install --github OWNER/REPO --rev COMMIT --replace`。 |
 | 本地可执行文件 | 读取原安装路径的插件 ID 和版本，按语义化版本比较，包含 `1`、`1.2` 这样的简写。将新版程序放回该路径即可检查和升级。 |
-| 内置目录项 | 随管理器版本发布。 |
 
 旧 GitHub 安装记录可能缺少提交号，首次升级会重新编译并记录当前提交。如果旧记录未保存多目标仓库的构建选项，可通过 `install --replace` 重新指定。批量升级会逐个处理，单个失败会保留其原安装并继续处理其余插件。
 
@@ -71,7 +71,7 @@ level = "info"
 
 ## 用 DuckDB 查询插件
 
-`dm-cli config` 显示插件数据库的绝对路径。首次列出或管理插件时，程序会创建 `plugins.duckdb`，在同一个事务中登记内置目录项并迁入已有的 `catalog-v2.toml`。迁移保留旧文件作为备份；之后增删、升级和刷新索引均写入 DuckDB。可执行文件仍保存在插件目录的 `bin/` 下。
+`dm-cli config` 显示插件数据库的绝对路径。首次列出或管理插件时，程序会创建 `plugins.duckdb`，在同一个事务中迁入已有的 `catalog-v2.toml`。迁移保留旧文件作为备份；之后增删、升级和刷新索引均写入 DuckDB。可执行文件仍保存在插件目录的 `bin/` 下。
 
 `plugins` 表每个插件一行，主键是 `id`。可直接用 DuckDB CLI 打开默认位置：
 
@@ -89,66 +89,8 @@ WHERE origin = 'github'
 ORDER BY id;
 ```
 
-`origin` 可取 `builtin`、`github` 或 `file`。`api_version`、`description` 来自插件协议，`executable` 为管理器保存的文件名。`revision`、`package`、`bin` 记录 GitHub 构建选项。`latest` 保存已探测的提交号或本地版本号，`checked_at` 是 Unix 秒。缺省字段为 SQL NULL。
+`origin` 可取 `github` 或 `file`。`api_version`、`description` 来自插件协议，`executable` 为管理器保存的文件名。`revision`、`package`、`bin` 记录 GitHub 构建选项。`latest` 保存已探测的提交号或本地版本号，`checked_at` 是 Unix 秒。缺省字段为 SQL NULL。
 
 只读查询可以共存。运行安装、移除或刷新等写入命令前，请先退出外部 DuckDB 会话，释放数据库文件锁。管理器自身用文件锁协调进程，探测插件和编译期间会释放数据库连接。默认发布构建内嵌 DuckDB，引擎随管理器安装；上述交互式 SQL 示例使用单独的 DuckDB CLI。
-
-## Rust 插件适配协议 v1
-
-插件交付为独立的 Rust 可执行文件。给现有程序增加一个 `--dameng-plugin-info` 参数，在加载业务配置、连接数据库或要求用户输入之前处理它。管理器会把程序复制到自己的目录再调用，因此这个入口应能在任意工作目录下离线运行。
-
-收到该参数时，把一份 UTF-8 编码的 TOML 文档写到标准输出，成功后以退出码 0 结束。诊断信息写到标准错误；失败时返回非零退出码。以下五个字段均位于 TOML 顶层，且全部必填。
-
-| 字段 | TOML 类型 | 约束与用途 |
-| --- | --- | --- |
-| `api_version` | 整数 | 协议版本，当前取值为 `1`。 |
-| `id` | 字符串 | 插件的唯一标识，匹配 `^[a-z0-9][a-z0-9_-]*$`。同一插件升级时保持不变。内置保留 ID 为 `instance`、`sessions`、`tablespaces`、`user-tables`。 |
-| `name` | 字符串 | 供列表展示的名称，可使用中文。 |
-| `description` | 字符串 | 一句话描述插件的用途，可使用中文。 |
-| `version` | 字符串 | 插件自身的发布版本。建议直接取 Cargo 包版本，如 `"1.2.3"`。本地二进制升级按语义化版本比较，也接受 `"1"`、`"1.2"` 这样的纯数字简写。 |
-
-`name`、`description` 和 `version` 均须包含非空白字符，并且不能含换行、制表符等控制字符。管理器自行记录来源、安装路径、Git 提交和更新索引。
-
-下面的 Rust 片段可以放在现有 `main` 函数开头（示例假设 `main` 返回 `()`）。更改包版本后重新编译，输出的 `version` 会自动更新。
-
-```rust
-if std::env::args_os().nth(1).as_deref()
-    == Some(std::ffi::OsStr::new("--dameng-plugin-info"))
-{
-    println!(
-        r#"api_version = 1
-id = "log-levels"
-name = "日志级别统计"
-description = "按行统计达梦日志中的错误和警告"
-version = "{}""#,
-        env!("CARGO_PKG_VERSION")
-    );
-    return;
-}
-```
-
-**发布方式。** 本地安装提供适用于目标操作系统和 CPU 架构的可执行文件。若要通过 `upgrade` 更新，将同一 ID、较高版本的程序放回原安装路径。GitHub 源码安装需要可通过 `cargo install --git` 构建的二进制 crate；工作区可用 `--package`、`--bin` 选定一个程序。GitHub 默认分支按提交检测更新，显式固定的 `--rev` 会跳过自动升级。
-
-**适配验收。** 以下命令从管理器仓库根目录编译示例，使用临时插件目录验证安装、元数据读取与更新预览。应看到 ID 为 `log-levels`，且刚安装的版本已是最新。[完整 Rust 示例](examples/log-levels/src/main.rs)
-
-```sh
-cargo build --release --locked --manifest-path examples/log-levels/Cargo.toml
-plugin=examples/log-levels/target/release/log-levels
-"$plugin" --dameng-plugin-info
-plugin_test_dir=$(mktemp -d)
-dm-cli --home "$plugin_test_dir" install "$plugin"
-dm-cli --home "$plugin_test_dir" show log-levels
-dm-cli --home "$plugin_test_dir" update
-dm-cli --home "$plugin_test_dir" upgrade --dry-run log-levels
-```
-
-## 内置插件目录
-
-| ID | 功能 |
-| --- | --- |
-| `instance` | 实例版本、启动时间和运行状态 |
-| `sessions` | 按会话状态统计连接数 |
-| `tablespaces` | 表空间名称、状态和文件数 |
-| `user-tables` | 当前用户的表名 |
 
 管理目录默认为 `~/.config/dameng_cli`，支持 `XDG_CONFIG_HOME`。可以用 `DAMENG_CLI_HOME` 或优先级更高的 `--home <目录>` 覆盖。旧自定义 SQL 定义保存在原 `catalog.toml`，如需继续使用，请将逻辑移入 Rust 程序再安装。
