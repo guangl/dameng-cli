@@ -18,12 +18,12 @@ GitHub Release 提供内嵌 DuckDB 的管理器。先运行 `uname -sm` 确认�
 
 ## 下载、校验并安装
 
-在下方脚本中填写要安装的版本，或保留首次发行版本 `v0.1.0`。脚本为当前平台选择文件，通过 SHA-256 校验后将其安装到用户目录。
+在下方脚本中填写要安装的版本，或使用下方示例版本 `v0.1.1`。脚本为当前平台选择文件，通过 SHA-256 校验后将其安装到用户目录。
 
 ```sh
 (
   set -eu
-  version=v0.1.0
+  version=v0.1.1
   case "$(uname -sm)" in
     "Darwin arm64") asset=dm-cli-aarch64-apple-darwin ;;
     "Linux x86_64") asset=dm-cli-x86_64-unknown-linux-gnu ;;
@@ -62,7 +62,7 @@ dm-cli list
 准备 Git、Rust 和 C++ 编译工具链。下面的命令按指定标签编译管理器，默认安装到 Cargo 的 bin 目录。
 
 ```sh
-cargo install --git https://github.com/guangl/dm-cli --tag v0.1.0 --locked --bin dm-cli dm-cli
+cargo install --git https://github.com/guangl/dm-cli --tag v0.1.1 --locked --bin dm-cli dm-cli
 ```
 
 ## 升级管理器
