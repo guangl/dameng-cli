@@ -1,10 +1,11 @@
+use crate::blocking;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use tokio::process::Command;
 
 use anyhow::{Context, Result, ensure};
 
-use crate::catalog::{Catalog, GitBuild, Installed, PluginInfo};
+use crate::catalog::{Catalog, GitBuild, Installed, PluginInfo, Source};
 use crate::config::Config;
 use tempfile::TempPath;
 
@@ -27,10 +28,13 @@ pub fn github_url(repo: &str) -> Result<String> {
     Ok(format!("https://github.com/{repo}.git"))
 }
 
-pub fn head(url: &str) -> Result<String> {
+pub async fn head(url: &str) -> Result<String> {
+    log::debug!("查询 Git HEAD {url}");
     let result = Command::new("git")
+        .kill_on_drop(true)
         .args(["ls-remote", "--exit-code", url, "HEAD"])
         .output()
+        .await
         .context("无法启动 Git")?;
     ensure!(
         result.status.success(),
@@ -49,10 +53,12 @@ pub fn head(url: &str) -> Result<String> {
     Ok(sha.into())
 }
 
-pub fn build_github(plugins: &Path, url: &str, build: &GitBuild) -> Result<Candidate> {
+pub async fn build_github(plugins: &Path, url: &str, build: &GitBuild) -> Result<Candidate> {
     let stage = tempfile::tempdir()?;
+    log::debug!("编译 GitHub 插件 {url} rev={}", build.revision);
     let mut cargo = Command::new("cargo");
     cargo
+        .kill_on_drop(true)
         .args(["install", "--git", url, "--locked", "--root"])
         .arg(stage.path())
         // Avoid accidentally publishing another checkout's binary from a shared target directory.
@@ -67,6 +73,7 @@ pub fn build_github(plugins: &Path, url: &str, build: &GitBuild) -> Result<Candi
     }
     let status = cargo
         .status()
+        .await
         .context("无法启动 Cargo，请先安装 Rust 工具链")?;
     ensure!(status.success(), "GitHub 插件编译失败（{status}）");
     let mut binaries = fs::read_dir(stage.path().join("bin"))?
@@ -76,13 +83,16 @@ pub fn build_github(plugins: &Path, url: &str, build: &GitBuild) -> Result<Candi
         binaries.len() == 1,
         "需要一个插件程序；可用 --bin 指定二进制目标"
     );
-    Candidate::prepare(plugins, &binaries.pop().unwrap())
+    Candidate::prepare(plugins, &binaries.pop().unwrap()).await
 }
 
-fn read_info(path: &Path) -> Result<PluginInfo> {
-    let output = Command::new(fs::canonicalize(path)?)
-        .arg("--dameng-plugin-info")
-        .output()
+async fn read_info(path: &Path) -> Result<PluginInfo> {
+    log::trace!("读取插件元数据 {}", path.display());
+    let mut cmd = Command::new(tokio::fs::canonicalize(path).await?);
+    cmd.kill_on_drop(true).arg("--dameng-plugin-info");
+    let output = tokio::time::timeout(std::time::Duration::from_secs(5), cmd.output())
+        .await
+        .with_context(|| format!("插件元数据探测超时（5 秒）：{}", path.display()))?
         .context("无法启动插件，请使用本平台编译的 Rust 可执行文件")?;
     ensure!(
         output.status.success(),
@@ -98,18 +108,24 @@ fn read_info(path: &Path) -> Result<PluginInfo> {
 
 // A downloaded binary may lack execute permission or live on a noexec mount.
 // Probe those through the same private executable copy used during installation.
-pub fn source_info(plugins: &Path, path: &Path) -> Result<PluginInfo> {
+pub async fn source_info(plugins: &Path, path: &Path) -> Result<PluginInfo> {
     ensure!(path.is_file(), "找不到插件程序 {}", path.display());
-    match read_info(path) {
+    match read_info(path).await {
         Err(err)
             if err
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) =>
         {
-            Ok(Candidate::prepare(plugins, path)?.info)
+            Ok(Candidate::prepare(plugins, path).await?.info)
         }
         result => result,
     }
+}
+
+pub enum Publish {
+    Install { replace: bool },
+    Upgrade(Installed),
+    Restore(Option<Installed>),
 }
 
 pub struct Candidate {
@@ -117,35 +133,48 @@ pub struct Candidate {
     pub info: PluginInfo,
 }
 impl Candidate {
-    pub fn prepare(plugins: &Path, path: &Path) -> Result<Self> {
+    pub async fn prepare(plugins: &Path, path: &Path) -> Result<Self> {
+        Self::prepare_checked(plugins, path, None).await
+    }
+
+    pub async fn prepare_checked(
+        plugins: &Path,
+        path: &Path,
+        expected: Option<&str>,
+    ) -> Result<Self> {
         ensure!(path.is_file(), "找不到插件程序 {}", path.display());
-        fs::create_dir_all(plugins)?;
+        tokio::fs::create_dir_all(plugins).await?;
         let candidate = tempfile::Builder::new()
             .prefix("plugin-")
             .suffix(std::env::consts::EXE_SUFFIX)
             .tempfile_in(plugins)?
             .into_temp_path();
-        fs::copy(path, &candidate)?;
+        tokio::fs::copy(path, &candidate).await?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&candidate, fs::Permissions::from_mode(0o700))?;
+            tokio::fs::set_permissions(&candidate, fs::Permissions::from_mode(0o700)).await?;
         }
-        let info = read_info(&candidate)?;
+        if let Some(hash) = expected {
+            crate::release::verify(&candidate, hash).await?;
+        }
+        let info = read_info(&candidate).await?;
         Ok(Self {
             path: candidate,
             info,
         })
     }
 
-    pub fn publish(
-        self,
-        config: &Config,
-        source: String,
-        build: Option<GitBuild>,
-        replace: bool,
-        previous: Option<&Installed>,
-    ) -> Result<String> {
+    pub async fn same_binary(&self, path: &Path) -> Result<bool> {
+        Ok(crate::release::hash_file(&self.path).await? == crate::release::hash_file(path).await?)
+    }
+
+    pub async fn publish(self, config: &Config, origin: Source, mode: Publish) -> Result<String> {
+        let config = config.clone();
+        blocking(move || self.publish_sync(&config, origin, mode)).await
+    }
+
+    fn publish_sync(self, config: &Config, origin: Source, mode: Publish) -> Result<String> {
         let Self {
             path: candidate,
             info,
@@ -153,6 +182,11 @@ impl Candidate {
         let id = info.id.clone();
         let db = Catalog::open(&config.data)?;
         let old = db.installed(&id)?;
+        let (replace, previous) = match &mode {
+            Publish::Install { replace } => (*replace, None),
+            Publish::Upgrade(old) => (true, Some(old)),
+            Publish::Restore(old) => (old.is_some(), old.as_ref()),
+        };
         if let Some(previous) = previous {
             ensure!(id == previous.info.id, "来源插件 ID 已变化");
             ensure!(
@@ -167,9 +201,11 @@ impl Candidate {
         );
         let installed = Installed {
             info,
-            source,
-            build,
-            index: previous.and_then(|_| old.as_ref()?.index.clone()),
+            origin,
+            index: match mode {
+                Publish::Upgrade(_) => old.as_ref().and_then(|p| p.index.clone()),
+                _ => None,
+            },
             executable: candidate.file_name().unwrap().to_str().unwrap().into(),
         };
         let published = candidate.keep()?;
@@ -180,6 +216,11 @@ impl Candidate {
         if let Some(old) = old {
             discard(config.plugins.join(old.executable));
         }
+        log::info!(
+            "已安装 {id} version={} source={}",
+            installed.info.version,
+            installed.origin.kind()
+        );
         Ok(id)
     }
 }
@@ -198,6 +239,7 @@ fn discard(path: PathBuf) {
     if let Err(e) = fs::remove_file(&path)
         && e.kind() != std::io::ErrorKind::NotFound
     {
+        log::warn!("旧程序 {} 清理失败：{e}", path.display());
         eprintln!("旧程序 {} 清理失败：{e}", path.display());
     }
 }

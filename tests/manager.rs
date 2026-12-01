@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn cli(dir: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_dm-cli"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_dm"));
     cmd.current_dir(dir).env("DAMENG_CLI_HOME", dir);
     cmd
 }
@@ -152,6 +152,16 @@ fn github_upgrades_tracking_install_and_respects_pins() {
     checked(&mut cmd);
     let info = call(dir, &["show", "log-levels"], true);
     assert!(info.contains(rev.trim()));
+    call(dir, &["export", "pinned.toml"], true);
+    let restored = dir.join("restored-home");
+    let manifest = fs::read_to_string(dir.join("pinned.toml")).unwrap();
+    assert!(manifest.contains(rev.trim()) && manifest.contains("package = \"log-levels\""));
+    checked(
+        github()
+            .env("DAMENG_CLI_HOME", &restored)
+            .args(["restore", "pinned.toml"]),
+    );
+    assert!(call(&restored, &["upgrade"], true).contains("固定提交"));
     assert!(call(dir, &["upgrade"], true).contains("固定提交"));
     checked(github().args([
         "install",
@@ -231,7 +241,33 @@ fn config_controls_storage_and_logging() {
     )
     .unwrap();
     call(dir, &["list"], true);
-    assert!(!dir.join("off.log").exists());
+    let path = dir.join("off.log");
+    assert!(!path.exists());
+    let output = call(
+        dir,
+        &["config", "--path", "log", "--log-level", "debug"],
+        true,
+    );
+    assert_eq!(
+        Path::new(output.trim_end()),
+        path.parent()
+            .unwrap()
+            .canonicalize()
+            .unwrap()
+            .join("off.log")
+    );
+    let debug_log = fs::read_to_string(&path).unwrap();
+    assert!(debug_log.contains("DEBUG") && debug_log.contains("config 开始"));
+    assert!(debug_log.contains("config 成功 elapsed_ms="));
+    call(dir, &["list"], true);
+    assert_eq!(fs::read_to_string(&path).unwrap(), debug_log);
+
+    let invalid = cli(dir)
+        .args(["--log-level", "verbose", "list"])
+        .output()
+        .unwrap();
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(invalid.stdout.is_empty());
 }
 
 #[cfg(unix)]
@@ -263,8 +299,8 @@ version = "1.0.0"
         &git,
         r#"#!/bin/sh
 case "$3" in
-  */vanished.git)
-    touch started
+  */vanished.git|*/healthy.git)
+    touch "${3##*/}.started"
     while [ ! -f resume ]; do sleep 0.02; done ;;
   */broken.git) exit 1 ;;
 esac
@@ -281,11 +317,11 @@ echo '0123456789abcdef0123456789abcdef01234567 HEAD'
         .spawn()
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !dir.join("started").exists() {
+    while !dir.join("vanished.git.started").exists() || !dir.join("healthy.git.started").exists() {
         if Instant::now() >= deadline {
             fs::write(dir.join("resume"), "").unwrap();
             let _ = update.kill();
-            panic!("source probe did not start");
+            panic!("the two source probes did not overlap");
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -387,7 +423,7 @@ fn xdg_paths_and_plugin_lifecycle_use_separate_storage() {
     let state_home = root.join("state");
     let cmd = |args: &[&str]| {
         checked(
-            Command::new(env!("CARGO_BIN_EXE_dm-cli"))
+            Command::new(env!("CARGO_BIN_EXE_dm"))
                 .current_dir(&root)
                 .env_remove("DAMENG_CLI_HOME")
                 .env("HOME", &root)

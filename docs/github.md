@@ -6,7 +6,7 @@ title: GitHub 仓库、验证与发布
 # GitHub 仓库、验证与发布
 
 
-本仓库发布管理器 `dm-cli`。插件可独立建仓，以自己的 Rust 包名、版本、业务命令和 GitHub Release 发布。下面以 `OWNER/log-levels` 表示插件仓库；执行命令前请换成实际仓库名。
+本仓库发布管理器 `dm`。插件可独立建仓，以自己的 Rust 包名、版本、业务命令和 GitHub Release 发布。下面以 `OWNER/log-levels` 表示插件仓库；执行命令前请换成实际仓库名。
 
 ## 准备仓库
 
@@ -21,7 +21,7 @@ env:
   PROBE_ARG: --dameng-plugin-info
 ```
 
-在**插件仓库根目录**完成本地验收。示例假设 Rust 工具链与 `dm-cli` 已经安装。
+在**插件仓库根目录**完成本地验收。示例假设 Rust 工具链与 `dm` 已经安装。
 
 ```sh
 cargo fmt --all --check
@@ -31,10 +31,10 @@ cargo build --locked --release --bin log-levels
 target/release/log-levels --dameng-plugin-info
 
 plugin_test_dir=$(mktemp -d)
-dm-cli --home "$plugin_test_dir" install target/release/log-levels
-dm-cli --home "$plugin_test_dir" show log-levels
-dm-cli --home "$plugin_test_dir" update
-dm-cli --home "$plugin_test_dir" upgrade --dry-run log-levels
+dm --home "$plugin_test_dir" install target/release/log-levels
+dm --home "$plugin_test_dir" show log-levels
+dm --home "$plugin_test_dir" update
+dm --home "$plugin_test_dir" upgrade --dry-run log-levels
 ```
 
 ## 首次发布源码与日常改动
@@ -65,11 +65,13 @@ gh pr checks --watch
 源码进入 GitHub 后即可安装。私有仓库需要本机的 Git 和 Cargo 能读取仓库。多包仓库可加 `--package PACKAGE --bin BINARY`。需要复现某次构建时，使用 `--rev` 指定完整提交号。
 
 ```sh
-dm-cli install --github OWNER/log-levels
-dm-cli show log-levels
+dm install --github OWNER/log-levels
+dm show log-levels
 ```
 
 ## 标签与 Release
+
+也可以在 GitHub 上用 squash 合并发布 PR，并把合并提交标题精确设为 `Release v<包版本>`。此时 main 工作流核对包版本，等待三个平台测试和安装验证通过，再为同一提交创建标签和 Release。普通合并仍只运行检查。
 
 1. 在发布 PR 中修改对应包的 `Cargo.toml` 版本并更新、提交 `Cargo.lock`。例如从 `0.1.0` 升到 `0.1.1` 时，可运行 `cargo check` 刷新锁文件，再运行上述带 `--locked` 的检查。插件的 `version` 建议取 `env!("CARGO_PKG_VERSION")`。
 2. PR 合并后，在待发布的提交上创建 `v<包版本>` 标签并推送。下例从远端 `main` 取发布提交，适用于该提交的包版本恰为 `0.1.1`。
@@ -83,7 +85,7 @@ gh run list --workflow ci-release.yml
 gh release view v0.1.1
 ```
 
-资产名由二进制名和 Rust 目标组成，例如 `log-levels-aarch64-apple-darwin` 及 `log-levels-x86_64-unknown-linux-gnu`。管理器仓库对应的前缀为 `dm-cli`。根据操作系统和架构选择资产。[GitHub 托管运行器平台](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+资产名由二进制名和 Rust 目标组成，例如 `log-levels-aarch64-apple-darwin` 及 `log-levels-x86_64-unknown-linux-gnu`。管理器仓库对应的前缀为 `dm`。根据操作系统和架构选择资产。[GitHub 托管运行器平台](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
 
 ## 使用 Release 中的二进制
 
@@ -101,10 +103,10 @@ gh release view v0.1.1
   shasum -a 256 -c selected.sha256
   mkdir -p "$HOME/.local/share/dm-plugin-sources"
   install -m 755 "$asset" "$HOME/.local/share/dm-plugin-sources/log-levels"
-  dm-cli install "$HOME/.local/share/dm-plugin-sources/log-levels"
+  dm install "$HOME/.local/share/dm-plugin-sources/log-levels"
 )
 ```
 
-下一版 Release 下载后，把已校验的新文件放回同一来源路径，然后执行 `dm-cli update` 与 `dm-cli upgrade log-levels`。使用 GitHub 源码安装的用户可直接运行这两个命令，默认分支上的新提交即可触发升级。显式固定提交的用户用 `install --github OWNER/log-levels --rev COMMIT --replace` 切换版本。
+下一版 Release 下载后，把已校验的新文件放回同一来源路径，然后执行 `dm update` 与 `dm upgrade log-levels`。使用 GitHub 源码安装的用户可直接运行这两个命令，默认分支上的新提交即可触发升级。显式固定提交的用户用 `install --github OWNER/log-levels --rev COMMIT --replace` 切换版本。
 
-若下载的是管理器自身，可在同样的校验步骤后，将选定资产安装为 PATH 中的 `dm-cli`，例如 `install -m 755 "$asset" "$HOME/.local/bin/dm-cli"`（需先创建该目录并加入 PATH），再运行 `dm-cli --version`。
+若下载的是管理器自身，可在同样的校验步骤后，将选定资产安装为 PATH 中的 `dm`，例如 `install -m 755 "$asset" "$HOME/.local/bin/dm"`（需先创建该目录并加入 PATH），再运行 `dm --version`。

@@ -1,0 +1,160 @@
+use crate::catalog::{self, Catalog, GitBuild, Source};
+use crate::cli::{Action, ConfigPath};
+use crate::config::Config;
+use crate::{blocking, dispatch, install, release, transfer, updates};
+use anyhow::{Context, Result, ensure};
+
+pub async fn execute(
+    config: Config,
+    action: Action,
+    home: Option<std::path::PathBuf>,
+) -> Result<()> {
+    match action {
+        Action::Plugin(words) => {
+            let (name, args) = words.split_first().context("缺少插件名")?;
+            let name = name.to_str().context("插件名需要 UTF-8")?;
+            dispatch::run(&config, name, args, true, home.as_deref())?;
+        }
+        Action::Run { id, args } => dispatch::run(&config, &id, &args, false, home.as_deref())?,
+        Action::Config { path: Some(path) } => {
+            let path = match path {
+                ConfigPath::Config => &config.path,
+                ConfigPath::Plugins => &config.plugins,
+                ConfigPath::Data => &config.data,
+                ConfigPath::Log => &config.log_path,
+            };
+            println!("{}", path.display());
+        }
+        Action::Config { path: None } => {
+            println!(
+                "配置文件  {}\n插件目录  {}\n数据目录  {}\n插件数据库  {}\n日志文件  {}\n日志级别  {:?}",
+                config.path.display(),
+                config.plugins.display(),
+                config.data.display(),
+                config.data.join(catalog::DATABASE).display(),
+                config.log_path.display(),
+                config.level
+            );
+        }
+        Action::Export {
+            destination,
+            bundle,
+        } => blocking(move || transfer::export(&config, &destination, bundle)).await?,
+        Action::Restore {
+            manifest,
+            files_dir,
+            replace,
+        } => transfer::restore(&config, &manifest, false, files_dir.as_deref(), replace).await?,
+        Action::Download {
+            release: repo,
+            target,
+            output,
+        } => {
+            let tmp = tempfile::NamedTempFile::new_in(transfer::parent(&output))?;
+            release::lookup(&repo, None)
+                .await?
+                .download(&repo, &target, tmp.path())
+                .await?;
+            tmp.persist_noclobber(&output)?;
+            println!("已下载 {}", output.display());
+        }
+        Action::Update => updates::process(&config, Vec::new(), updates::Operation::Update).await?,
+        Action::Upgrade { ids, dry_run } => {
+            updates::process(&config, ids, updates::Operation::Upgrade { dry_run }).await?
+        }
+        Action::Install {
+            file,
+            github,
+            release,
+            offline,
+            rev,
+            package,
+            bin,
+            replace,
+        } => {
+            if let Some(path) = offline {
+                return transfer::restore(&config, &path, true, None, replace).await;
+            }
+            let (candidate, origin) = if let Some(repo) = release {
+                release::prepare(&config.plugins, &repo, None, None).await?
+            } else if let Some(repo) = github {
+                let url = install::github_url(&repo)?;
+                let revision = match &rev {
+                    Some(r) => r.clone(),
+                    None => install::head(&url).await?,
+                };
+                let build = GitBuild {
+                    revision,
+                    package,
+                    bin,
+                };
+                let source = rev.map_or_else(|| url.clone(), |rev| format!("{url}@{rev}"));
+                (
+                    install::build_github(&config.plugins, &url, &build).await?,
+                    Source {
+                        source,
+                        build: Some(build),
+                        release_tag: None,
+                    },
+                )
+            } else {
+                let file = file.context("需要插件文件或 --github")?.canonicalize()?;
+                (
+                    install::Candidate::prepare(&config.plugins, &file).await?,
+                    Source::file(&file)?,
+                )
+            };
+            let id = candidate
+                .publish(&config, origin, install::Publish::Install { replace })
+                .await?;
+            println!("已安装 {id}");
+        }
+        Action::Remove { id } => {
+            blocking(move || {
+                install::remove(&config, &id)?;
+                log::info!("已移除 {id}");
+                println!("已移除 {id}");
+                Ok(())
+            })
+            .await?;
+        }
+        Action::List => {
+            let items = blocking(move || Catalog::read(&config.data)?.list()).await?;
+            println!("ID\t来源\t版本\t名称\t说明");
+            for (p, origin) in items {
+                println!(
+                    "{}\t{origin}\t{}\t{}\t{}",
+                    p.id, p.version, p.name, p.description
+                );
+            }
+        }
+        Action::Show { id, path: true } => {
+            let path = blocking(move || {
+                let db = Catalog::read(&config.data)?;
+                let installed = db
+                    .installed(&id)?
+                    .with_context(|| format!("找不到已安装的插件 {id}"))?;
+                let path = config.plugins.join(installed.executable);
+                ensure!(
+                    path.is_file(),
+                    "找不到 {id} 的可执行文件 {}",
+                    path.display()
+                );
+                Ok(path)
+            })
+            .await?;
+            println!("{}", path.display());
+        }
+        Action::Show { id, path: false } => {
+            let plugin = Catalog::lookup(&config.data, &id)
+                .await?
+                .with_context(|| format!("找不到插件 {id}"))?;
+            print!("{}", toml::to_string_pretty(&plugin.info)?);
+            println!("source = {}", toml::Value::String(plugin.origin.source));
+            if let Some(tag) = plugin.origin.release_tag {
+                println!("release_tag = {}", toml::Value::String(tag));
+            }
+        }
+    }
+    Ok(())
+}

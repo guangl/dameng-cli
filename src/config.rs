@@ -1,11 +1,10 @@
 use std::env;
-use std::fs::{self, File, OpenOptions};
+use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, Utc};
+use log::LevelFilter;
 use serde::Deserialize;
 use tempfile::NamedTempFile;
 
@@ -13,15 +12,6 @@ const LEGACY_DEFAULT: &str =
     "plugin_dir = \".\"\n\n[log]\nfile = \"logs/dm-cli.log\"\nlevel = \"info\"\n";
 
 const XDG_DEFAULT: &str = "[log]\nlevel = \"info\"\n";
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Level {
-    #[default]
-    Info,
-    Error,
-    Off,
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,20 +22,29 @@ struct Settings {
     #[serde(default)]
     log: LogSettings,
 }
-#[derive(Default, Deserialize)]
+#[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct LogSettings {
     file: Option<PathBuf>,
-    level: Level,
+    level: LevelFilter,
 }
 
+impl Default for LogSettings {
+    fn default() -> Self {
+        Self {
+            file: None,
+            level: LevelFilter::Info,
+        }
+    }
+}
+
+#[derive(Clone)]
 pub struct Config {
     pub path: PathBuf,
     pub plugins: PathBuf,
     pub data: PathBuf,
     pub log_path: PathBuf,
-    pub level: Level,
-    log: Option<File>,
+    pub level: LevelFilter,
 }
 
 // A malformed file or a dangling symlink still takes precedence over the old
@@ -167,42 +166,13 @@ impl Config {
             None if legacy => directory.join("logs/dm-cli.log"),
             None => xdg("XDG_STATE_HOME", ".local/state")?.join("dm-cli/dm-cli.log"),
         };
-        let log = if settings.log.level == Level::Off {
-            None
-        } else {
-            if let Some(parent) = log_path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            Some(
-                OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&log_path)
-                    .with_context(|| format!("无法打开日志 {}", log_path.display()))?,
-            )
-        };
         Ok(Self {
             path,
             plugins,
             data,
             log_path,
             level: settings.log.level,
-            log,
         })
-    }
-
-    pub fn record(&self, level: Level, message: &str) {
-        let Some(mut file) = self.log.as_ref() else {
-            return;
-        };
-        if self.level == Level::Error && level == Level::Info {
-            return;
-        }
-        let now = DateTime::<Utc>::from(SystemTime::now()).format("%Y-%m-%dT%H:%M:%SZ");
-        let line = format!("{now} {level:?} {}\n", message.replace(['\r', '\n'], " "));
-        if let Err(e) = file.write_all(line.as_bytes()) {
-            eprintln!("写入日志失败：{e}");
-        }
     }
 }
 
@@ -233,7 +203,6 @@ mod tests {
         assert_eq!(manager.plugins, data.join("dm-cli/plugins"));
         assert_eq!(manager.data, data.join("dm-cli/data"));
         assert_eq!(manager.log_path, state.join("dm-cli/dm-cli.log"));
-        assert!(manager.log_path.is_file());
     }
 
     #[test]
@@ -252,7 +221,7 @@ mod tests {
         assert_eq!(first.data, root.join(".local/share/dm-cli/data"));
         assert_eq!(first.log_path, root.join(".local/state/dm-cli/dm-cli.log"));
         fs::write(&first.path, "").unwrap();
-        assert_eq!(load(None, &vars).unwrap().level, Level::Info);
+        assert_eq!(load(None, &vars).unwrap().level, LevelFilter::Info);
         fs::write(
             &first.path,
             "plugins_dir='custom/plugins'\n[log]\nlevel='off'\n",
@@ -261,7 +230,7 @@ mod tests {
         let second = load(None, &vars).unwrap();
         assert_eq!(second.plugins, configdir.join("custom/plugins"));
         assert_eq!(second.data, first.data);
-        assert!(second.log.is_none());
+        assert_eq!(second.level, LevelFilter::Off);
         fs::write(&first.path, "data_dir='db'\n[log]\nfile='custom.log'\n").unwrap();
         let third = load(None, &vars).unwrap();
         assert_eq!(third.plugins, first.plugins);
