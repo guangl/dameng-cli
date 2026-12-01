@@ -524,6 +524,48 @@ fn xdg_paths_and_plugin_lifecycle_use_separate_storage() {
 }
 
 #[test]
+fn search_offline_leaves_installed_list_unchanged() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let search = |keywords: &[&str]| {
+        let out = cli(dir)
+            .env("PATH", "")
+            .arg("search")
+            .args(keywords)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+    let (all, _) = search(&[]);
+    assert!(all.contains("@guangl/upgrade-remind"));
+    assert!(all.contains("@guangl/sqllog2db"));
+    let (matched, _) = search(&["SqL", "日志"]);
+    assert!(matched.contains("dm install --github guangl/dm-database-sqllog2db --bin sqllog2db"));
+    assert!(!matched.contains("upgrade-remind"));
+    let (matched, _) = search(&["升级 参数"]);
+    assert!(matched.contains("dm install --github guangl/dm-upgrade-remind --bin upgrade-remind"));
+    assert!(!matched.contains("sqllog2db"));
+    let (missing, explanation) = search(&["升级", "日志"]);
+    assert!(missing.is_empty());
+    assert!(explanation.contains("dm search"));
+    assert!(!dir.join("plugins.duckdb").exists());
+    for args in [vec![], vec!["list"]] {
+        let output = cli(dir).args(args).output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8(output.stdout).unwrap().lines().count(), 1);
+        assert!(output.stderr.is_empty());
+    }
+}
+
+#[test]
 fn empty_catalog_and_v1_migration_keep_only_installed_plugins() {
     let temp = tempfile::tempdir().unwrap();
     let fresh = temp.path().join("fresh");

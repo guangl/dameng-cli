@@ -14,6 +14,8 @@
 
 ## 安装插件
 
+第一次使用可以运行 `dm search` 查看精选插件，或用 `dm search 日志`、`dm search 升级 参数` 按用途查找。搜索使用随管理器发布的本地目录，结果中列出源码安装命令。
+
 **从 GitHub 源码安装**需要 GitHub 仓库包含可由 Cargo 安装的 Rust 二进制 crate，以及本机 Rust 工具链。把下面的 `OWNER/REPO` 换成插件仓库，也支持完整的 GitHub HTTPS 地址。
 
 ```sh
@@ -45,9 +47,11 @@ dm remove @guangl/log-levels
 
 ## Release、迁移与离线安装
 
+将下面的 `@author/plugin` 换成已发布当前平台兼容程序的插件 ID。
+
 ```sh
-dm install @guangl/upgrade-remind
-dm upgrade-remind --help
+dm install @author/plugin
+dm show @author/plugin
 dm export plugins.toml
 dm restore plugins.toml
 ```

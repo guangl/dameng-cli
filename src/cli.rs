@@ -42,6 +42,8 @@ pub enum Action {
     Plugin(Vec<OsString>),
     /// 列出插件、版本和来源
     List,
+    /// 按用途或名称搜索随 dm 提供的精选插件，省略关键词显示全部
+    Search { keywords: Vec<String> },
     /// 设置插件在本机的执行命令名，或恢复插件声明的命令名
     Rename {
         id: String,

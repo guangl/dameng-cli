@@ -64,7 +64,7 @@ dm --version
 dm list
 ```
 
-全新安装只显示列表表头。使用 `dm config` 可以查看配置、日志和 DuckDB 文件的位置。
+第一次在终端运行 `dm` 或 `dm list`，会看到精选插件的用途和源码安装命令。用 `dm search 日志` 查找日志工具，或用 `dm search` 查看随管理器提供的全部精选插件。查询可以离线执行，源码安装需要网络、Git 和 Cargo。使用 `dm config` 可以查看配置、日志和 DuckDB 文件的位置。
 
 ## 从源码构建
 
@@ -120,11 +120,11 @@ sha256sum -c SHA256SUMS
 
 普通清单和离线包都保留 `rename` 或 `install --as` 设置的执行名。清单指定的名称与目标机已有设置不同时，使用 `--replace` 才会覆盖。旧清单和未指定本地执行名的记录会保留目标机的已有命名。若目标机的其他插件占用了清单指定的执行名，恢复会在安装前列出冲突 ID。用 `dm rename` 调整命名后可重新运行原命令。
 
-**跨平台准备单个插件。** 例如，在联网的 Mac 上为 Linux x86_64 主机下载插件。目标主机需另备与其平台匹配的 dm 管理器。将输出文件带到目标主机后运行第二条命令。
+**跨平台准备单个插件。** 在联网的 Mac 上为 Linux x86_64 主机下载插件时，将 `OWNER/REPO` 换成已发布对应平台插件的仓库。目标主机需另备与其平台匹配的 dm 管理器。将输出文件带到目标主机后运行第二条命令。
 
 ```sh
-dm download --release guangl/dm-upgrade-remind --target x86_64-unknown-linux-gnu --output dm-upgrade-remind-linux
-dm install ./dm-upgrade-remind-linux
+dm download --release OWNER/REPO --target x86_64-unknown-linux-gnu --output plugin-linux
+dm install ./plugin-linux
 ```
 
 `download` 校验发行文件并取出插件程序，不在下载机执行。单文件安装登记为本地来源。Release 资产名应以 `-<target>`、`-<target>.exe`、`-<target>.tar.gz` 或 `-<target>.zip` 结尾，每个平台需能唯一匹配。压缩包支持 `<程序>[-<标签>]-<target>` 的命名，在根目录或同名顶层目录中放置程序。读取 ZIP 需要下载机提供 `unzip`。支持 GitHub 资产的 SHA-256 digest 和发布者的 `SHA256SUMS`；两者都有时均须匹配。

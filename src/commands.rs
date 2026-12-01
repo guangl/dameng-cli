@@ -1,7 +1,7 @@
 use crate::catalog::{self, Catalog, GitBuild, Source};
 use crate::cli::{Action, ConfigPath, InfoFormat};
 use crate::config::Config;
-use crate::{blocking, dispatch, install, release, transfer, updates};
+use crate::{blocking, discovery, dispatch, install, release, transfer, updates};
 use anyhow::{Context, Result, ensure};
 
 pub async fn execute(
@@ -155,9 +155,14 @@ pub async fn execute(
             log::info!("已移除 {id}");
             println!("已移除 {id}");
         }
+        Action::Search { keywords } => discovery::search(&keywords),
         Action::List => {
+            use std::io::{self, IsTerminal};
             let items = blocking(move || Catalog::read(&config.data)?.list()).await?;
             println!("ID\t来源\t版本\t名称\t说明\t命令");
+            if items.is_empty() && io::stdout().is_terminal() && io::stderr().is_terminal() {
+                discovery::print_getting_started();
+            }
             for (p, origin) in items {
                 println!(
                     "{}\t{origin}\t{}\t{}\t{}\t{}",

@@ -17,11 +17,10 @@ pub const TARGET: &str = env!("DM_TARGET");
 
 pub fn repo_for_id(id: &str) -> Result<&str> {
     crate::catalog::validate_id(id)?;
-    Ok(match id {
-        "@guangl/upgrade-remind" => "guangl/dm-upgrade-remind",
-        "@guangl/sqllog2db" => "guangl/dm-database-sqllog2db",
-        _ => &id[1..],
-    })
+    Ok(crate::discovery::FEATURED
+        .iter()
+        .find(|plugin| plugin.id == id)
+        .map_or(&id[1..], |plugin| plugin.repo))
 }
 
 pub fn sha256(path: &Path) -> Result<String> {

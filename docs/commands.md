@@ -14,6 +14,7 @@ title: dm 命令与参数
 | `dm run <命令名或完整 ID> [参数...]` | 按命令名或完整 ID 执行。两种写法都会检查该插件的本地执行名是否唯一。 |
 | `dm rename <ID> <新命令名>`、`dm rename <ID> --reset` | 设置本地执行名，或恢复当前版本声明的命令名。 |
 | `dm list` | 列出已安装的插件，显示 ID、来源类别、版本、名称、说明和执行命令。 |
+| `dm search [关键词 ...]` | 在随管理器发布的精选目录中按用途、ID、仓库名或关键词搜索，多个词须全部匹配。省略关键词列出全部条目，每条提供源码安装命令。可离线查询。 |
 | `dm show <ID> [--format toml\|json]` | 输出插件身份、安装来源及已声明的配置和钩子。默认格式为 TOML。 |
 | `dm install @作者名/插件名 [--as 命令名] [--replace]` | 安装对应 GitHub 仓库的最新 Release 并核对插件 ID。默认仓库为 `作者名/插件名`，`@guangl/upgrade-remind` 和 `@guangl/sqllog2db` 分别对应 `guangl/dm-upgrade-remind` 和 `guangl/dm-database-sqllog2db`。 |
 | `dm install <FILE> [--replace]` | 复制当前平台的插件可执行文件，调用其元数据入口，并以插件返回的 ID 登记。 |
