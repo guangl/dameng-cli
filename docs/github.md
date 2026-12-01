@@ -54,7 +54,7 @@ git commit -m "Add Rust plugin and release workflow"
 gh repo create OWNER/log-levels --private --source . --remote origin --push
 ```
 
-随后用主题分支提交改动并发起 PR。推送到 `main` 或创建、更新 PR 后，Actions 会在 Linux x86_64 和 macOS Apple Silicon 两个平台运行格式检查、Clippy、测试、发布模式编译及程序入口检查。管理器测试包含本地二进制安装和通过 Git 仓库编译升级的场景。可在 PR 中查看检查结果，再合并通过的改动。[GitHub Actions 触发条件](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)
+随后用主题分支提交改动并发起 PR。推送到 `main` 或创建、更新 PR 后，Actions 会在 Linux x86_64、Linux ARM64 和 macOS Apple Silicon 三个平台运行格式检查、Clippy、测试、发布模式编译及程序入口检查。管理器测试包含本地二进制安装和通过 Git 仓库编译升级的场景。可在 PR 中查看检查结果，再合并通过的改动。[GitHub Actions 触发条件](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)
 
 ```sh
 git push -u origin HEAD
@@ -73,7 +73,7 @@ dm-cli show log-levels
 
 1. 在发布 PR 中修改对应包的 `Cargo.toml` 版本并更新、提交 `Cargo.lock`。例如从 `0.1.0` 升到 `0.1.1` 时，可运行 `cargo check` 刷新锁文件，再运行上述带 `--locked` 的检查。插件的 `version` 建议取 `env!("CARGO_PKG_VERSION")`。
 2. PR 合并后，在待发布的提交上创建 `v<包版本>` 标签并推送。下例从远端 `main` 取发布提交，适用于该提交的包版本恰为 `0.1.1`。
-3. 标签触发同一工作流。两个平台均验证通过、标签与包版本相符后，发布任务创建 GitHub Release，附上两个原生程序和 `SHA256SUMS`。含预发布版本标识的标签会创建预发布 Release。PR 检查仅需仓库读取权限，发布任务通过 `GITHUB_TOKEN` 获取 `contents: write`。[GitHub Release 创建参数](https://cli.github.com/manual/gh_release_create)
+3. 标签触发同一工作流。三个平台均验证通过、标签与包版本相符后，发布任务创建 GitHub Release，附上三个原生程序和 `SHA256SUMS`。含预发布版本标识的标签会创建预发布 Release。PR 检查仅需仓库读取权限，发布任务通过 `GITHUB_TOKEN` 获取 `contents: write`。[GitHub Release 创建参数](https://cli.github.com/manual/gh_release_create)
 
 ```sh
 git fetch origin main
@@ -87,7 +87,7 @@ gh release view v0.1.1
 
 ## 使用 Release 中的二进制
 
-以下命令在 Apple Silicon Mac 上下载插件并校验所选文件。Linux x86_64 用户将 `asset` 改为 `log-levels-x86_64-unknown-linux-gnu`。从仓库根目录以外的任意目录执行即可。
+以下命令在 Apple Silicon Mac 上下载插件并校验所选文件。GNU/Linux 用户按架构将 `asset` 改为 `log-levels-x86_64-unknown-linux-gnu` 或 `log-levels-aarch64-unknown-linux-gnu`，并选择包含该文件的标签。从仓库根目录以外的任意目录执行即可。
 
 ```sh
 (
