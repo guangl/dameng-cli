@@ -16,7 +16,7 @@ fn log_level_parser() -> impl TypedValueParser<Value = LevelFilter> {
     name = "dm",
     version,
     about = "达梦数据库 Rust 插件管理器",
-    after_help = "运行插件：dm <插件名> [参数...]。与内置命令重名时使用 dm run <ID>。"
+    after_help = "运行插件：dm <命令名> [参数...]。未声明 command 时使用 dm <插件名> [参数...]。执行名冲突时，请先用 dm rename <完整 ID> <新命令名> 改名。"
 )]
 pub struct Cli {
     /// 插件管理目录（也可设置 DAMENG_CLI_HOME）
@@ -31,10 +31,10 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Action {
-    /// 按完整 ID 运行插件，其余参数传给插件
+    /// 按插件命令名或完整 ID 运行，其余参数传给插件
     #[command(disable_help_flag = true)]
     Run {
-        id: String,
+        command: String,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
     },
@@ -42,17 +42,29 @@ pub enum Action {
     Plugin(Vec<OsString>),
     /// 列出插件、版本和来源
     List,
+    /// 设置插件在本机的执行命令名，或恢复插件声明的命令名
+    Rename {
+        id: String,
+        #[arg(required_unless_present = "reset")]
+        name: Option<String>,
+        #[arg(long, conflicts_with = "name")]
+        reset: bool,
+    },
     /// 查看插件元数据
     Show {
         id: String,
         /// 仅输出当前已安装自定义插件的可执行文件路径
         #[arg(long)]
         path: bool,
+        /// 插件详情的输出格式
+        #[arg(long, value_enum, default_value = "toml", conflicts_with = "path")]
+        format: InfoFormat,
     },
     /// 安装本地可执行文件，或从 GitHub 编译安装
     #[command(group(clap::ArgGroup::new("input").required(true).args(["file","github","release","offline"])))]
     Install {
-        /// 本地插件程序
+        /// 本地插件程序路径或 @作者名/插件名（GitHub Release）
+        #[arg(value_name = "FILE_OR_ID")]
         file: Option<PathBuf>,
         /// GitHub 仓库 OWNER/REPO 或 HTTPS 地址
         #[arg(long)]
@@ -72,6 +84,9 @@ pub enum Action {
         /// 选择要安装的 Cargo 二进制目标
         #[arg(long, requires = "github")]
         bin: Option<String>,
+        /// 指定此插件在本机的执行命令名
+        #[arg(long = "as", value_name = "COMMAND", conflicts_with = "offline")]
+        local_command: Option<String>,
         /// 替换已有插件
         #[arg(long)]
         replace: bool,
@@ -85,7 +100,7 @@ pub enum Action {
     /// 按清单恢复安装来源和版本
     Restore {
         manifest: PathBuf,
-        /// 为本地来源提供按插件 ID 命名的可执行文件
+        /// 为本地来源提供按 @作者名/插件名 排列的可执行文件
         #[arg(long)]
         files_dir: Option<PathBuf>,
         #[arg(long)]
@@ -119,6 +134,12 @@ pub enum Action {
     },
     /// 卸载自定义插件
     Remove { id: String },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum InfoFormat {
+    Toml,
+    Json,
 }
 
 #[derive(Clone, Copy, ValueEnum)]

@@ -1,5 +1,5 @@
 use crate::catalog::{self, Catalog, GitBuild, Source};
-use crate::cli::{Action, ConfigPath};
+use crate::cli::{Action, ConfigPath, InfoFormat};
 use crate::config::Config;
 use crate::{blocking, dispatch, install, release, transfer, updates};
 use anyhow::{Context, Result, ensure};
@@ -13,9 +13,17 @@ pub async fn execute(
         Action::Plugin(words) => {
             let (name, args) = words.split_first().context("缺少插件名")?;
             let name = name.to_str().context("插件名需要 UTF-8")?;
-            dispatch::run(&config, name, args, true, home.as_deref())?;
+            dispatch::run(&config, name, args, home.as_deref())?;
         }
-        Action::Run { id, args } => dispatch::run(&config, &id, &args, false, home.as_deref())?,
+        Action::Run { command, args } => dispatch::run(&config, &command, &args, home.as_deref())?,
+        Action::Rename { id, name, .. } => {
+            let command = blocking(move || {
+                let _lock = crate::hooks::lock(&config.data, &id)?;
+                Catalog::open(&config.data)?.rename_command(&id, name.as_deref())
+            })
+            .await?;
+            println!("{command}");
+        }
         Action::Config { path: Some(path) } => {
             let path = match path {
                 ConfigPath::Config => &config.path,
@@ -67,6 +75,7 @@ pub async fn execute(
             github,
             release,
             offline,
+            local_command,
             rev,
             package,
             bin,
@@ -75,7 +84,26 @@ pub async fn execute(
             if let Some(path) = offline {
                 return transfer::restore(&config, &path, true, None, replace).await;
             }
-            let (candidate, origin) = if let Some(repo) = release {
+            let requested_id = file
+                .as_ref()
+                .and_then(|path| path.to_str())
+                .filter(|value| value.starts_with('@') && value.contains('/'));
+            let (mut candidate, origin) = if let Some(id) = requested_id {
+                catalog::validate_id(id)?;
+                let repo = match id {
+                    "@guangl/upgrade-remind" => "guangl/dm-upgrade-remind",
+                    "@guangl/sqllog2db" => "guangl/dm-database-sqllog2db",
+                    _ => &id[1..],
+                };
+                let (candidate, origin) =
+                    release::prepare(&config.plugins, repo, None, None).await?;
+                ensure!(
+                    candidate.info.id == id,
+                    "请求安装 {id}，但 {repo} 发布的插件 ID 为 {}",
+                    candidate.info.id
+                );
+                (candidate, origin)
+            } else if let Some(repo) = release {
                 release::prepare(&config.plugins, &repo, None, None).await?
             } else if let Some(repo) = github {
                 let url = install::github_url(&repo)?;
@@ -104,31 +132,32 @@ pub async fn execute(
                     Source::file(&file)?,
                 )
             };
+            candidate.info.local_command = local_command;
             let id = candidate
                 .publish(&config, origin, install::Publish::Install { replace })
                 .await?;
             println!("已安装 {id}");
         }
         Action::Remove { id } => {
-            blocking(move || {
-                install::remove(&config, &id)?;
-                log::info!("已移除 {id}");
-                println!("已移除 {id}");
-                Ok(())
-            })
-            .await?;
+            install::remove(&config, &id).await?;
+            log::info!("已移除 {id}");
+            println!("已移除 {id}");
         }
         Action::List => {
             let items = blocking(move || Catalog::read(&config.data)?.list()).await?;
-            println!("ID\t来源\t版本\t名称\t说明");
+            println!("ID\t来源\t版本\t名称\t说明\t命令");
             for (p, origin) in items {
                 println!(
-                    "{}\t{origin}\t{}\t{}\t{}",
-                    p.id, p.version, p.name, p.description
+                    "{}\t{origin}\t{}\t{}\t{}\t{}",
+                    p.id,
+                    p.version,
+                    p.name,
+                    p.description,
+                    p.command_name()
                 );
             }
         }
-        Action::Show { id, path: true } => {
+        Action::Show { id, path: true, .. } => {
             let path = blocking(move || {
                 let db = Catalog::read(&config.data)?;
                 let installed = db
@@ -145,14 +174,25 @@ pub async fn execute(
             .await?;
             println!("{}", path.display());
         }
-        Action::Show { id, path: false } => {
+        Action::Show {
+            id,
+            path: false,
+            format,
+        } => {
             let plugin = Catalog::lookup(&config.data, &id)
                 .await?
                 .with_context(|| format!("找不到插件 {id}"))?;
-            print!("{}", toml::to_string_pretty(&plugin.info)?);
-            println!("source = {}", toml::Value::String(plugin.origin.source));
+            let mut info = toml::Table::try_from(&plugin.info)?;
+            if let Some(name) = plugin.info.local_command {
+                info.insert("local_command".into(), name.into());
+            }
+            info.insert("source".into(), plugin.origin.source.into());
             if let Some(tag) = plugin.origin.release_tag {
-                println!("release_tag = {}", toml::Value::String(tag));
+                info.insert("release_tag".into(), tag.into());
+            }
+            match format {
+                InfoFormat::Toml => print!("{}", toml::to_string_pretty(&info)?),
+                InfoFormat::Json => println!("{}", serde_json::to_string_pretty(&info)?),
             }
         }
     }

@@ -29,18 +29,24 @@ dm install --github OWNER/REPO --rev COMMIT --package PACKAGE --bin BINARY
 cargo build --release --manifest-path examples/log-levels/Cargo.toml
 dm install examples/log-levels/target/release/log-levels
 dm list
-dm show log-levels
+dm show @guangl/log-levels
 dm update
-dm upgrade log-levels
-dm remove log-levels
+dm upgrade @guangl/log-levels
+dm remove @guangl/log-levels
 ```
 
+插件 ID 统一为 `@作者名/插件名`，由插件的 TOML 或 JSON 元数据声明。执行时用插件声明的命令，例如 `dm log-levels sample.log`。可选元数据字段 `command` 指定命令名，省略时取 ID 中斜杠后的部分。`dm list` 会列出命令名。多个插件使用同一个执行名时，每次调用都会列出冲突的完整 ID 并退出。例如两个插件都叫 `scan`，可以运行 `dm rename @bob/scanner scan-b`，再分别用 `dm scan` 和 `dm scan-b` 执行。安装时也可直接指定 `dm install @bob/scanner --as scan-b`。`--github` 和 `--release` 的参数仍是 GitHub 仓库地址。
+
+旧安装记录和 v1 清单会自动补全 ID。GitHub 来源采用小写仓库所有者，本地来源采用 `@local`，插件名保留原 ID（包括已有的 `dm-`）。运行 `dm list` 可查看迁移结果。已有插件的钩子继续使用原数据目录。新版导出 v2 清单，离线包中每个插件的相对路径为 `plugins/@作者名/插件名`。
+
 安装时可加 `--replace` 替换同一 ID 的已有程序。编译或元数据校验失败时原版本仍可使用。安装期间会执行仓库的 Cargo 构建代码和插件的元数据命令，请选择信任的来源。
+
+插件可通过现有的 `--dameng-plugin-info` 接口声明配置项和安装、升级、移除的前后钩子。`dm show <ID>` 显示配置说明、默认值和已声明的钩子。加 `--format json` 可供脚本读取。元数据探测也接受 JSON。插件可以把 `dm-plugin.toml` 编进程序，离线安装仍只需分发二进制。见[插件开发指南](docs/guide.md#声明配置和生命周期钩子)。
 
 ## Release、迁移与离线安装
 
 ```sh
-dm install --release guangl/dm-upgrade-remind
+dm install @guangl/upgrade-remind
 dm upgrade-remind --help
 dm export plugins.toml
 dm restore plugins.toml
@@ -58,7 +64,7 @@ Release 安装会选择当前平台的预编译程序，校验 SHA-256，并记�
 dm update                  # 刷新所有已登记插件来源的索引
 dm upgrade --dry-run       # 预览哪些插件可升级
 dm upgrade                 # 升级全部有更新的插件
-dm upgrade plugin1 plugin2 # 仅升级指定插件
+dm upgrade @alice/tool @bob/tool # 仅升级指定插件
 ```
 
 `update`（别名 `up`）将可用版本或 Git 提交号写入插件目录的 DuckDB 数据库。已安装的程序在 `upgrade` 时替换。直接执行 `upgrade` 时，缺少索引或索引超过 24 小时的来源会自动刷新。来源检查最多 8 个并发，等待远端响应期间释放目录锁。固定提交会跳过。管理器自身按[安装指南](docs/install.md)下载并替换新版，或用 Cargo 重新安装。
@@ -70,7 +76,7 @@ dm upgrade plugin1 plugin2 # 仅升级指定插件
 | GitHub 固定提交 | 保留 `--rev` 固定的版本。要换提交，使用 `install --github OWNER/REPO --rev COMMIT --replace`。 |
 | 本地可执行文件 | 读取原安装路径的插件 ID 和版本，按语义化版本比较，包含 `1`、`1.2` 这样的简写。将新版程序放回该路径即可检查和升级。 |
 
-旧 GitHub 安装记录可能缺少提交号，首次升级会重新编译并记录当前提交。如果旧记录未保存多目标仓库的构建选项，可通过 `install --replace` 重新指定。批量升级会逐个处理，单个失败会保留其原安装并继续处理其余插件。
+旧 GitHub 安装记录可能缺少提交号，首次升级会重新编译并记录当前提交。如果旧记录未保存多目标仓库的构建选项，可通过 `install --replace` 重新指定。批量升级会逐个处理，单个失败后继续处理其余插件。提交前失败会保留原安装，后置钩子失败时新版已经生效。
 
 ## 配置和日志
 
@@ -83,7 +89,7 @@ dm upgrade plugin1 plugin2 # 仅升级指定插件
 | 插件数据库与锁文件 | `~/.local/share/dm-cli/data/` |
 | 管理器操作日志 | `~/.local/state/dm-cli/dm-cli.log` |
 
-管理器本身由 Cargo 安装，通常位于 `~/.cargo/bin/dm`。各根目录可通过 `XDG_CONFIG_HOME`、`XDG_DATA_HOME` 和 `XDG_STATE_HOME` 调整。插件可以用 `dm config --path data` 获取有效数据目录，在其下以插件 ID 建子目录。例：升级评审插件的快照位于 `data/dm-upgrade-remind/versions.duckdb`。
+管理器本身由 Cargo 安装，通常位于 `~/.cargo/bin/dm`。各根目录可通过 `XDG_CONFIG_HOME`、`XDG_DATA_HOME` 和 `XDG_STATE_HOME` 调整。插件可以用 `dm config --path data` 获取有效数据目录，在其下以插件 ID 建子目录。例如，新安装的 `@guangl/log-levels` 可将数据保存在 `data/@guangl/log-levels/`。
 
 配置文件允许单独指定 `plugins_dir`（可执行文件所在目录）、`data_dir`（数据库和锁所在目录）及 `log.file`。相对路径以配置文件所在目录为基准。`[log]` 下的 `level` 默认为 `info`，记录命令结果、耗时（`elapsed_ms`）和插件变更。`warn` 记录警告和错误，`error` 仅记录错误，`off` 关闭文件日志。排查升级慢或失败时，可以只对这次运行启用 `debug`，查看检查了哪些来源、是否下载或编译插件。`trace` 还会记录读取元数据的程序路径。
 
