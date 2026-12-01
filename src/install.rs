@@ -90,7 +90,7 @@ pub fn install(dir: &Path, path: &Path, source: String, replace: bool) -> Result
     info.validate()?;
     let id = info.id.clone();
     ensure!(builtin::find(&id).is_none(), "{id} 为内置插件");
-    let _lock = catalog::lock(dir, false)?;
+    let _lock = catalog::lock(dir)?;
     let mut store = Catalog::load(dir)?;
     ensure!(
         replace || !store.custom.contains_key(&id),
@@ -115,7 +115,7 @@ pub fn install(dir: &Path, path: &Path, source: String, replace: bool) -> Result
 
 pub fn remove(dir: &Path, id: &str) -> Result<()> {
     ensure!(builtin::find(id).is_none(), "内置插件可用 disable 停用");
-    let _lock = catalog::lock(dir, false)?;
+    let _lock = catalog::lock(dir)?;
     let mut store = Catalog::load(dir)?;
     let old = store
         .custom

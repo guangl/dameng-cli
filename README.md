@@ -1,6 +1,6 @@
 # 达梦数据库 Rust 插件管理器
 
-`dm-cli` 管理内置 Rust 插件与独立编译的 Rust 插件程序。运行 `cargo install --path . --locked` 安装管理器，安装后，在任意目录运行 `dm-cli` 即可查看插件列表。
+`dm-cli` 提供内置插件目录，并管理独立编译的 Rust 插件程序。运行 `cargo install --path . --locked` 安装管理器，安装后，在任意目录运行 `dm-cli` 即可查看插件列表。
 
 ## 安装插件
 
@@ -20,7 +20,6 @@ cargo build --release --manifest-path examples/log-levels/Cargo.toml
 dm-cli install examples/log-levels/target/release/log-levels
 dm-cli list
 dm-cli show log-levels
-dm-cli run log-levels -- /path/to/dm.log
 dm-cli disable log-levels
 dm-cli enable log-levels
 dm-cli remove log-levels
@@ -30,12 +29,7 @@ dm-cli remove log-levels
 
 ## 编写 Rust 插件
 
-[日志统计示例](examples/log-levels/src/main.rs) 是一个可独立编译的 Rust 程序，演示了不连接数据库的运维功能。自定义插件实现以下两个入口。
-
-| 调用 | 插件行为 |
-| --- | --- |
-| `程序 --dameng-plugin-info` | 将下面格式的 UTF-8 TOML 写入标准输出并成功退出。此入口应能离线运行。 |
-| `程序 [参数...]` | 在 Rust 的 `main` 中执行功能。管理器逐项转发 `run ID --` 后的参数，并继承当前目录、环境和标准输入输出。 |
+[日志统计示例](examples/log-levels/src/main.rs) 是一个可独立编译的 Rust 程序，演示了不连接数据库的运维功能。管理器安装插件时会以 `--dameng-plugin-info` 参数启动程序。插件需支持离线响应，将以下格式的 UTF-8 TOML 写入标准输出，并以状态码 0 退出。
 
 ```toml
 api_version = 1
@@ -47,7 +41,7 @@ version = "0.1.0"
 
 ID 以小写字母或数字开头，可包含连字符和下划线。同一插件发布新版本时保留 ID。需要访问 DM8 的插件可以自行引入 Rust 数据库驱动。
 
-## 内置数据库插件
+## 内置插件目录
 
 | ID | 功能 |
 | --- | --- |
@@ -55,7 +49,5 @@ ID 以小写字母或数字开头，可包含连字符和下划线。同一插�
 | `sessions` | 按会话状态统计连接数 |
 | `tablespaces` | 表空间名称、状态和文件数 |
 | `user-tables` | 当前用户的表名 |
-
-内置插件通过 dm-pure 驱动连接 DM8。设置 `DM_USER`、`DM_PASSWORD` 后运行 `dm-cli run sessions`，可通过 `DM_HOST` 和 `DM_PORT` 覆盖默认目标 `127.0.0.1:5236`。查询账号需要相应视图的读取权限。`dm-cli sql sessions` 可离线查看查询语句。[dm-pure 驱动](https://docs.rs/dm-pure/) · [达梦动态视图](https://eco.dameng.com/document/dm/zh-cn/pm/dynamic-management.html)
 
 管理目录默认为 `~/.config/dameng_cli`，支持 `XDG_CONFIG_HOME`。可以用 `DAMENG_CLI_HOME` 或优先级更高的 `--home <目录>` 覆盖。首次使用新版目录时沿用旧版内置插件的停用状态。旧自定义 SQL 定义保存在原 `catalog.toml`，如需继续使用，请将逻辑移入 Rust 程序再安装。

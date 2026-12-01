@@ -70,11 +70,6 @@ fn install_binary_and_manage_lifecycle() {
     call(dir, &["install", path], true);
     call(dir, &["install", path], false);
     assert!(call(dir, &["list"], true).contains("log-levels\t自定义\t启用\t1.0"));
-    fs::write(dir.join("dm test.log"), "[ERROR] a\n[WARN] b\n[ERROR] c").unwrap();
-    assert_eq!(
-        call(dir, &["run", "log-levels", "--", "dm test.log"], true),
-        "ERROR\t2\nWARN\t1\n"
-    );
     call(dir, &["disable", "log-levels"], true);
     checked(
         Command::new("rustc")
@@ -85,12 +80,11 @@ fn install_binary_and_manage_lifecycle() {
     );
     call(dir, &["install", path, "--replace"], true);
     assert!(call(dir, &["list"], true).contains("log-levels\t自定义\t停用\t2.0"));
-    assert!(call(dir, &["run", "log-levels"], false).contains("已停用"));
     fs::write(&binary, "invalid").unwrap();
     call(dir, &["install", path, "--replace"], false);
     fs::remove_file(&binary).unwrap();
     call(dir, &["enable", "log-levels"], true);
-    call(dir, &["run", "log-levels", "--", "dm test.log"], true);
+    assert!(call(dir, &["list"], true).contains("log-levels\t自定义\t启用\t2.0"));
     assert_eq!(fs::read_dir(dir.join("bin")).unwrap().count(), 1);
     call(dir, &["remove", "log-levels"], true);
     call(dir, &["show", "log-levels"], false);
@@ -149,11 +143,7 @@ fn github_build_installs_pinned_rust_source() {
     checked(&mut cmd);
     let info = call(dir, &["show", "log-levels"], true);
     assert!(info.contains(rev.trim()));
-    fs::write(dir.join("test.log"), "[WARN] example").unwrap();
-    assert_eq!(
-        call(dir, &["run", "log-levels", "--", "test.log"], true),
-        "ERROR\t0\nWARN\t1\n"
-    );
+    assert!(call(dir, &["list"], true).contains("log-levels\t自定义\t启用"));
 }
 
 #[test]
@@ -164,7 +154,7 @@ fn builtin_state_survives_upgrade() {
     fs::write(dir.join("catalog.toml"), legacy).unwrap();
     assert!(call(dir, &["list"], true).contains("sessions\t内置\t停用"));
     call(dir, &["enable", "sessions"], true);
-    assert!(call(dir, &["sql", "sessions"], true).contains("FROM V$SESSIONS"));
+    assert!(call(dir, &["list"], true).contains("sessions\t内置\t启用"));
     assert_eq!(
         fs::read_to_string(dir.join("catalog.toml")).unwrap(),
         legacy

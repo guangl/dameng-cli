@@ -5,7 +5,7 @@ mod install;
 use anyhow::{Context, Result, ensure};
 use catalog::Catalog;
 use clap::{Parser, Subcommand};
-use std::{env, ffi::OsString, path::PathBuf, process::Command};
+use std::{env, path::PathBuf};
 
 #[derive(Parser)]
 #[command(version, about = "达梦数据库 Rust 插件管理器")]
@@ -23,14 +23,6 @@ enum Action {
     List,
     /// 查看插件元数据
     Show { id: String },
-    /// 输出内置查询插件的 SQL
-    Sql { id: String },
-    /// 运行插件；-- 后的参数直接传给自定义插件
-    Run {
-        id: String,
-        #[arg(last = true)]
-        args: Vec<OsString>,
-    },
     /// 安装本地可执行文件，或从 GitHub 编译安装
     Install {
         #[arg(required_unless_present = "github", conflicts_with = "github")]
@@ -141,33 +133,6 @@ fn main() -> Result<()> {
             print!("{}", toml::to_string_pretty(&store.info(&id)?)?);
             if let Some(plugin) = store.custom.get(&id) {
                 println!("source = {}", toml::Value::String(plugin.source.clone()));
-            }
-        }
-        Action::Sql { id } => {
-            load()?.check_active(&id)?;
-            let plugin = builtin::find(&id).context("sql 仅用于预览内置查询")?;
-            println!("{};", plugin.query);
-        }
-        Action::Run { id, args } => {
-            if let Some(plugin) = builtin::find(&id) {
-                load()?.check_active(&id)?;
-                ensure!(args.is_empty(), "该内置插件不接受额外参数");
-                plugin.run()?;
-            } else {
-                // Keep replacement/removal from unlinking the binary before spawn.
-                let lock = catalog::lock(&dir, true)?;
-                let store = load()?;
-                store.check_active(&id)?;
-                let path = catalog::bin_dir(&dir).join(&store.custom[&id].executable);
-                let mut child = Command::new(path)
-                    .args(args)
-                    .spawn()
-                    .with_context(|| format!("无法启动插件 {id}"))?;
-                drop(lock);
-                let status = child.wait()?;
-                if !status.success() {
-                    std::process::exit(status.code().unwrap_or(1));
-                }
             }
         }
     }

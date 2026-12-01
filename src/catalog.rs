@@ -112,12 +112,6 @@ impl Catalog {
             .with_context(|| format!("找不到插件 {id}"))
     }
 
-    pub fn check_active(&self, id: &str) -> Result<()> {
-        self.info(id)?;
-        ensure!(!self.disabled.contains(id), "{id} 已停用，使用 enable 启用");
-        Ok(())
-    }
-
     pub fn save(&self, dir: &Path) -> Result<()> {
         let mut temp = NamedTempFile::new_in(dir)?;
         temp.write_all(toml::to_string_pretty(self)?.as_bytes())?;
@@ -131,7 +125,7 @@ pub fn bin_dir(dir: &Path) -> PathBuf {
     dir.join("bin")
 }
 
-pub fn lock(dir: &Path, shared: bool) -> Result<File> {
+pub fn lock(dir: &Path) -> Result<File> {
     fs::create_dir_all(dir)?;
     let file = File::options()
         .create(true)
@@ -139,16 +133,12 @@ pub fn lock(dir: &Path, shared: bool) -> Result<File> {
         .read(true)
         .write(true)
         .open(dir.join("catalog.lock"))?;
-    if shared {
-        file.lock_shared()?;
-    } else {
-        file.lock()?;
-    }
+    file.lock()?;
     Ok(file)
 }
 
 pub fn update(dir: &Path, change: impl FnOnce(&mut Catalog) -> Result<()>) -> Result<()> {
-    let _lock = lock(dir, false)?;
+    let _lock = lock(dir)?;
     let mut catalog = Catalog::load(dir)?;
     change(&mut catalog)?;
     catalog.save(dir)
