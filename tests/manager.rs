@@ -23,23 +23,6 @@ fn call(dir: &Path, args: &[&str], success: bool) -> String {
     String::from_utf8(if success { stdout } else { stderr }).unwrap()
 }
 
-#[test]
-fn concurrent_writers_keep_every_change() {
-    let dir = tempfile::tempdir().unwrap();
-    let ids = ["instance", "sessions", "tablespaces", "user-tables"];
-    let writers: Vec<_> = ids
-        .iter()
-        .map(|id| cli(dir.path()).args(["disable", id]).spawn().unwrap())
-        .collect();
-    for mut writer in writers {
-        assert!(writer.wait().unwrap().success());
-    }
-    let list = call(dir.path(), &["list"], true);
-    for id in ids {
-        assert!(list.contains(&format!("{id}\t内置\t停用")));
-    }
-}
-
 fn checked(cmd: &mut Command) -> String {
     let output = cmd.output().unwrap();
     assert!(
@@ -69,8 +52,8 @@ fn install_binary_and_manage_lifecycle() {
     let path = binary.to_str().unwrap();
     call(dir, &["install", path], true);
     call(dir, &["install", path], false);
-    assert!(call(dir, &["list"], true).contains("log-levels\t自定义\t启用\t1.0"));
-    call(dir, &["disable", "log-levels"], true);
+    assert!(call(dir, &["list"], true).contains("log-levels\t自定义\t1.0"));
+    assert!(call(dir, &["update"], true).contains("已是最新"));
     checked(
         Command::new("rustc")
             .env("CARGO_PKG_VERSION", "2.0")
@@ -78,13 +61,15 @@ fn install_binary_and_manage_lifecycle() {
             .arg("-o")
             .arg(&binary),
     );
-    call(dir, &["install", path, "--replace"], true);
-    assert!(call(dir, &["list"], true).contains("log-levels\t自定义\t停用\t2.0"));
+    assert!(call(dir, &["update", "log-levels"], true).contains("1.0 → 2.0"));
+    assert!(call(dir, &["show", "log-levels"], true).contains("1.0"));
+    assert!(call(dir, &["upgrade"], true).contains("已升级"));
+    assert!(call(dir, &["list"], true).contains("log-levels\t自定义\t2.0"));
     fs::write(&binary, "invalid").unwrap();
     call(dir, &["install", path, "--replace"], false);
     fs::remove_file(&binary).unwrap();
-    call(dir, &["enable", "log-levels"], true);
-    assert!(call(dir, &["list"], true).contains("log-levels\t自定义\t启用\t2.0"));
+    call(dir, &["upgrade", "log-levels"], false);
+    assert!(call(dir, &["list"], true).contains("log-levels\t自定义\t2.0"));
     assert_eq!(fs::read_dir(dir.join("bin")).unwrap().count(), 1);
     call(dir, &["remove", "log-levels"], true);
     call(dir, &["show", "log-levels"], false);
@@ -92,7 +77,7 @@ fn install_binary_and_manage_lifecycle() {
 }
 
 #[test]
-fn github_build_installs_pinned_rust_source() {
+fn github_upgrades_tracking_install_and_respects_pins() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let repo = dir.join("repo");
@@ -116,47 +101,115 @@ fn github_build_installs_pinned_rust_source() {
     ]);
     let rev = git(&["rev-parse", "HEAD"]);
     // Route exactly this test repository to a local Git checkout, then run real Cargo.
-    let mut cmd = cli(dir);
-    cmd.env("GIT_CONFIG_COUNT", "1")
-        .env(
-            "GIT_CONFIG_KEY_0",
-            format!("url.file://{}.insteadOf", repo.display()),
-        )
-        .env(
-            "GIT_CONFIG_VALUE_0",
-            "https://github.com/test/log-levels.git",
-        )
-        .env("CARGO_HOME", dir.join("cargo-cache"))
-        .env("CARGO_NET_GIT_FETCH_WITH_CLI", "true")
-        .env("CARGO_NET_OFFLINE", "false")
-        .args([
-            "install",
-            "--github",
-            "test/log-levels",
-            "--rev",
-            rev.trim(),
-            "--package",
-            "log-levels",
-            "--bin",
-            "log-levels",
-        ]);
+    let github = || {
+        let mut cmd = cli(dir);
+        cmd.env("GIT_CONFIG_COUNT", "1")
+            .env(
+                "GIT_CONFIG_KEY_0",
+                format!("url.file://{}.insteadOf", repo.display()),
+            )
+            .env(
+                "GIT_CONFIG_VALUE_0",
+                "https://github.com/test/log-levels.git",
+            )
+            .env("CARGO_HOME", dir.join("cargo-cache"))
+            .env("CARGO_NET_GIT_FETCH_WITH_CLI", "true")
+            .env("CARGO_NET_OFFLINE", "false");
+        cmd
+    };
+    let mut cmd = github();
+    cmd.args([
+        "install",
+        "--github",
+        "test/log-levels",
+        "--rev",
+        rev.trim(),
+        "--package",
+        "log-levels",
+        "--bin",
+        "log-levels",
+    ]);
     checked(&mut cmd);
     let info = call(dir, &["show", "log-levels"], true);
     assert!(info.contains(rev.trim()));
-    assert!(call(dir, &["list"], true).contains("log-levels\t自定义\t启用"));
+    assert!(call(dir, &["upgrade"], true).contains("固定提交"));
+    checked(github().args([
+        "install",
+        "--github",
+        "test/log-levels",
+        "--package",
+        "log-levels",
+        "--bin",
+        "log-levels",
+        "--replace",
+    ]));
+    assert!(checked(github().arg("update")).contains("已是最新提交"));
+    let code = repo.join("src/main.rs");
+    fs::write(
+        &code,
+        fs::read_to_string(&code)
+            .unwrap()
+            .replace("日志级别统计", "日志新版"),
+    )
+    .unwrap();
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qam",
+        "second",
+    ]);
+    assert!(checked(github().args(["update", "log-levels"])).contains("可升级"));
+    assert!(!call(dir, &["show", "log-levels"], true).contains("日志新版"));
+    assert!(checked(github().arg("upgrade")).contains("已升级"));
+    assert!(call(dir, &["show", "log-levels"], true).contains("日志新版"));
+    assert!(checked(github().arg("upgrade")).contains("已是最新提交"));
 }
 
 #[test]
-fn builtin_state_survives_upgrade() {
+fn config_controls_storage_and_logging() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    let legacy = "disabled = ['sessions']\n[custom.old]\nsql = 'select 1'\n";
-    fs::write(dir.join("catalog.toml"), legacy).unwrap();
-    assert!(call(dir, &["list"], true).contains("sessions\t内置\t停用"));
-    call(dir, &["enable", "sessions"], true);
-    assert!(call(dir, &["list"], true).contains("sessions\t内置\t启用"));
-    assert_eq!(
-        fs::read_to_string(dir.join("catalog.toml")).unwrap(),
-        legacy
+    let output = call(dir, &["config"], true);
+    assert!(output.contains("config.toml") && output.contains("dm-cli.log"));
+    let log = fs::read_to_string(dir.join("logs/dm-cli.log")).unwrap();
+    assert!(log.contains("config 成功"));
+    let file = dir.join("config.toml");
+    fs::write(
+        &file,
+        "plugin_dir = 'store'\n[log]\nfile = 'custom.log'\nlevel = 'error'\n",
+    )
+    .unwrap();
+    fs::create_dir(dir.join("store")).unwrap();
+    fs::write(
+        dir.join("store/catalog-v2.toml"),
+        "disabled = ['instance']\n[custom]\n",
+    )
+    .unwrap();
+    assert!(!call(dir, &["list"], true).contains("停用"));
+    assert!(
+        fs::read_to_string(dir.join("custom.log"))
+            .unwrap()
+            .is_empty()
     );
+    call(dir, &["remove", "missing"], false);
+    assert!(
+        fs::read_to_string(dir.join("custom.log"))
+            .unwrap()
+            .contains("missing")
+    );
+    for old in ["enable", "disable"] {
+        call(dir, &[old, "instance"], false);
+    }
+    fs::write(
+        &file,
+        "plugin_dir='.'\n[log]\nfile='off.log'\nlevel='off'\n",
+    )
+    .unwrap();
+    call(dir, &["list"], true);
+    assert!(!dir.join("off.log").exists());
 }

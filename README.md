@@ -20,12 +20,39 @@ cargo build --release --manifest-path examples/log-levels/Cargo.toml
 dm-cli install examples/log-levels/target/release/log-levels
 dm-cli list
 dm-cli show log-levels
-dm-cli disable log-levels
-dm-cli enable log-levels
+dm-cli update log-levels
+dm-cli upgrade log-levels
 dm-cli remove log-levels
 ```
 
-两种安装方式都可加 `--replace` 替换同一 ID 的已有程序，保留启停状态。编译或元数据校验失败时原版本仍可使用。安装期间会执行仓库的 Cargo 构建代码和插件的元数据命令，请选择信任的来源。
+两种安装方式都可加 `--replace` 替换同一 ID 的已有程序。编译或元数据校验失败时原版本仍可使用。安装期间会执行仓库的 Cargo 构建代码和插件的元数据命令，请选择信任的来源。
+
+## 检查和升级
+
+`dm-cli update` 检查全部已安装的自定义插件并报告结果。`dm-cli upgrade` 重新检查来源，并安装可用更新。两条命令都可在末尾加插件 ID，单独处理一个插件。
+
+| 安装来源 | 更新依据 |
+| --- | --- |
+| GitHub 默认分支 | 比较已安装的提交与远端 HEAD。升级时用原来的包和二进制目标编译指定提交。 |
+| GitHub 固定提交 | 保留 `--rev` 固定的版本。要换提交，使用 `install --github OWNER/REPO --rev COMMIT --replace`。 |
+| 本地可执行文件 | 读取原安装路径的插件 ID 和版本，按语义化版本比较，包含 `1`、`1.2` 这样的简写。将新版程序放回该路径即可检查和升级。 |
+| 内置目录项 | 随管理器版本发布。 |
+
+旧 GitHub 安装记录可能缺少提交号，首次升级会重新编译并记录当前提交。如果旧记录未保存多目标仓库的构建选项，可通过 `install --replace` 重新指定。批量升级会逐个处理，单个失败会保留其原安装并继续处理其余插件。
+
+## 配置和日志
+
+首次使用管理命令会生成 `config.toml`。运行 `dm-cli config` 查看当前配置文件、插件目录及日志文件的绝对路径。相对路径均以配置文件所在目录为基准。
+
+```toml
+plugin_dir = "."
+
+[log]
+file = "logs/dm-cli.log"
+level = "info"
+```
+
+`info` 记录操作结果和错误，`error` 仅记录错误，`off` 关闭文件日志。修改配置后下次调用即生效。`plugin_dir` 指向包含插件清单和二进制文件的目录；切换这个值会切换管理的插件集合。
 
 ## 编写 Rust 插件
 
@@ -50,4 +77,4 @@ ID 以小写字母或数字开头，可包含连字符和下划线。同一插�
 | `tablespaces` | 表空间名称、状态和文件数 |
 | `user-tables` | 当前用户的表名 |
 
-管理目录默认为 `~/.config/dameng_cli`，支持 `XDG_CONFIG_HOME`。可以用 `DAMENG_CLI_HOME` 或优先级更高的 `--home <目录>` 覆盖。首次使用新版目录时沿用旧版内置插件的停用状态。旧自定义 SQL 定义保存在原 `catalog.toml`，如需继续使用，请将逻辑移入 Rust 程序再安装。
+管理目录默认为 `~/.config/dameng_cli`，支持 `XDG_CONFIG_HOME`。可以用 `DAMENG_CLI_HOME` 或优先级更高的 `--home <目录>` 覆盖。旧自定义 SQL 定义保存在原 `catalog.toml`，如需继续使用，请将逻辑移入 Rust 程序再安装。

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -45,16 +45,23 @@ impl PluginInfo {
     }
 }
 
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct GitBuild {
+    pub revision: String,
+    pub package: Option<String>,
+    pub bin: Option<String>,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Installed {
     pub info: PluginInfo,
     pub source: String,
     pub executable: String,
+    pub build: Option<GitBuild>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Catalog {
-    pub disabled: BTreeSet<String>,
     pub custom: BTreeMap<String, Installed>,
 }
 
@@ -65,26 +72,7 @@ impl Catalog {
             Ok(text) => {
                 toml::from_str(&text).with_context(|| format!("无法解析 {}", path.display()))?
             }
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                // Keep v1 script definitions intact. Only built-in IDs have the same meaning.
-                #[derive(Deserialize)]
-                struct Legacy {
-                    disabled: BTreeSet<String>,
-                }
-                let disabled = match fs::read_to_string(dir.join("catalog.toml")) {
-                    Ok(s) => toml::from_str::<Legacy>(&s)?
-                        .disabled
-                        .into_iter()
-                        .filter(|id| builtin::find(id).is_some())
-                        .collect(),
-                    Err(e) if e.kind() == ErrorKind::NotFound => BTreeSet::new(),
-                    Err(e) => return Err(e.into()),
-                };
-                Self {
-                    disabled,
-                    ..Self::default()
-                }
-            }
+            Err(e) if e.kind() == ErrorKind::NotFound => Self::default(),
             Err(e) => return Err(e.into()),
         };
         for (id, item) in &catalog.custom {
@@ -135,11 +123,4 @@ pub fn lock(dir: &Path) -> Result<File> {
         .open(dir.join("catalog.lock"))?;
     file.lock()?;
     Ok(file)
-}
-
-pub fn update(dir: &Path, change: impl FnOnce(&mut Catalog) -> Result<()>) -> Result<()> {
-    let _lock = lock(dir)?;
-    let mut catalog = Catalog::load(dir)?;
-    change(&mut catalog)?;
-    catalog.save(dir)
 }

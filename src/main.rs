@@ -1,10 +1,13 @@
 mod builtin;
 mod catalog;
+mod config;
 mod install;
+mod updates;
 
 use anyhow::{Context, Result, ensure};
-use catalog::Catalog;
-use clap::{Parser, Subcommand};
+use catalog::{Catalog, GitBuild};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use config::{Config, Level};
 use std::{env, path::PathBuf};
 
 #[derive(Parser)]
@@ -19,7 +22,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
-    /// 列出插件、版本、来源和状态
+    /// 列出插件、版本和来源
     List,
     /// 查看插件元数据
     Show { id: String },
@@ -39,14 +42,16 @@ enum Action {
         /// 选择要安装的 Cargo 二进制目标
         #[arg(long, requires = "github")]
         bin: Option<String>,
-        /// 更新已有插件并保留启用状态
+        /// 替换已有插件
         #[arg(long)]
         replace: bool,
     },
-    /// 启用插件
-    Enable { id: String },
-    /// 停用插件
-    Disable { id: String },
+    /// 检查一个或全部已安装插件的更新
+    Update { id: Option<String> },
+    /// 升级一个或全部已安装插件
+    Upgrade { id: Option<String> },
+    /// 显示配置文件、插件目录和日志位置
+    Config,
     /// 卸载自定义插件
     Remove { id: String },
 }
@@ -62,10 +67,33 @@ fn home(explicit: Option<PathBuf>) -> Result<PathBuf> {
 }
 
 fn main() -> Result<()> {
-    let cli = Cli::parse();
-    let dir = home(cli.home)?;
-    let load = || Catalog::load(&dir);
-    match cli.command.unwrap_or(Action::List) {
+    let matches = Cli::command().get_matches();
+    let name = matches.subcommand_name().unwrap_or("list");
+    let cli = Cli::from_arg_matches(&matches)?;
+    let config = Config::load(&home(cli.home)?)?;
+    let result = execute(&config, cli.command.unwrap_or(Action::List));
+    match &result {
+        Ok(()) => config.record(Level::Info, &format!("{name} 成功")),
+        Err(e) => config.record(Level::Error, &format!("{name} 失败：{e:#}")),
+    }
+    result
+}
+
+fn execute(config: &Config, action: Action) -> Result<()> {
+    let dir = config.plugins.as_path();
+    let load = || Catalog::load(dir);
+    match action {
+        Action::Config => {
+            println!(
+                "配置文件  {}\n插件目录  {}\n日志文件  {}\n日志级别  {:?}",
+                config.path.display(),
+                dir.display(),
+                config.log_path.display(),
+                config.level
+            );
+        }
+        Action::Update { id } => updates::process(config, id.as_deref(), false)?,
+        Action::Upgrade { id } => updates::process(config, id.as_deref(), true)?,
         Action::Install {
             file,
             github,
@@ -75,55 +103,52 @@ fn main() -> Result<()> {
             replace,
         } => {
             let id = if let Some(repo) = github {
-                install::from_github(
-                    &dir,
-                    &repo,
-                    rev.as_deref(),
-                    package.as_deref(),
-                    bin.as_deref(),
+                let url = install::github_url(&repo)?;
+                let revision = match &rev {
+                    Some(r) => r.clone(),
+                    None => install::head(&url)?,
+                };
+                let build = GitBuild {
+                    revision,
+                    package,
+                    bin,
+                };
+                let source = rev.map_or_else(|| url.clone(), |rev| format!("{url}@{rev}"));
+                install::build_github(dir, &url, &build)?.publish(
+                    dir,
+                    source,
+                    Some(build),
                     replace,
+                    None,
                 )?
             } else {
                 let file = file.context("需要插件文件或 --github")?.canonicalize()?;
-                install::install(&dir, &file, file.display().to_string(), replace)?
+                install::Candidate::prepare(dir, &file)?.publish(
+                    dir,
+                    file.display().to_string(),
+                    None,
+                    replace,
+                    None,
+                )?
             };
             println!("已安装 {id}");
-        }
-        Action::Enable { id } => {
-            catalog::update(&dir, |store| {
-                store.info(&id)?;
-                store.disabled.remove(&id);
-                Ok(())
-            })?;
-            println!("已启用 {id}");
-        }
-        Action::Disable { id } => {
-            catalog::update(&dir, |store| {
-                store.info(&id)?;
-                store.disabled.insert(id.clone());
-                Ok(())
-            })?;
-            println!("已停用 {id}");
+            config.record(Level::Info, &format!("已安装 {id}"));
         }
         Action::Remove { id } => {
-            install::remove(&dir, &id)?;
+            install::remove(dir, &id)?;
+            config.record(Level::Info, &format!("已移除 {id}"));
             println!("已移除 {id}");
         }
         Action::List => {
             let store = load()?;
-            println!("ID\t来源\t状态\t版本\t名称\t说明");
+            println!("ID\t来源\t版本\t名称\t说明");
             let items = builtin::PLUGINS
                 .iter()
                 .map(|p| (p.info(), "内置"))
                 .chain(store.custom.values().map(|p| (p.info.clone(), "自定义")));
             for (p, source) in items {
-                let state = if store.disabled.contains(&p.id) {
-                    "停用"
-                } else {
-                    "启用"
-                };
                 println!(
-                    "{}\t{source}\t{state}\t{}\t{}\t{}",
+                    "{}\t{source}\t{}\t{}\t{}",
                     p.id, p.version, p.name, p.description
                 );
             }
