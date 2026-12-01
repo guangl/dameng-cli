@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::{Catalog, Source, migrate_id, validate_id};
+use crate::catalog::{Catalog, Installed, Source, migrate_id, validate_id};
 use crate::config::Config;
 use crate::install::{self, Candidate};
 use crate::release::{self, TARGET, sha256};
@@ -338,6 +338,96 @@ pub async fn release_bundle(
     Ok(())
 }
 
+struct PreparedRestore {
+    candidate: Candidate,
+    origin: Source,
+    previous: Option<Installed>,
+    legacy_id: Option<String>,
+}
+
+// Plan all explicit command assignments before committing any part of the restore.
+// Plugins may share a declared command, but an explicitly chosen alias must be usable.
+fn plan_restore_commands(
+    config: &Config,
+    renames: &[(Installed, &String)],
+    pending: Vec<PreparedRestore>,
+    aliases: &BTreeMap<String, String>,
+) -> Result<Vec<PreparedRestore>> {
+    if pending.is_empty() && renames.is_empty() && aliases.is_empty() {
+        return Ok(pending);
+    }
+    let mut commands = BTreeMap::new();
+    let mut protected = aliases.clone();
+    let incoming: BTreeSet<_> = pending.iter().map(|item| &item.candidate.info.id).collect();
+    let renamed: BTreeSet<_> = aliases.values().collect();
+    for (info, _) in Catalog::read(&config.data)?.list()? {
+        if let Some(alias) = &info.local_command
+            && !renamed.contains(&info.id)
+        {
+            protected
+                .entry(alias.clone())
+                .or_insert_with(|| info.id.clone());
+        }
+        commands.insert(info.id.clone(), info.command_name().to_owned());
+    }
+    for (old, alias) in renames {
+        commands.insert(old.info.id.clone(), (*alias).clone());
+    }
+    let mut planned = commands.clone();
+    for item in &pending {
+        let info = &item.candidate.info;
+        let previous_alias = item
+            .previous
+            .as_ref()
+            .and_then(|old| old.info.local_command.as_deref());
+        let name = info
+            .local_command
+            .as_deref()
+            .or(previous_alias)
+            .unwrap_or_else(|| info.command_name());
+        planned.insert(info.id.clone(), name.to_owned());
+    }
+    for (id, name) in &planned {
+        if let Some(owner) = protected.get(name)
+            && (incoming.contains(id) || incoming.contains(owner) || aliases.contains_key(name))
+        {
+            ensure!(
+                owner == id,
+                "命令名 {name} 同时分配给 {owner} 和 {id}，请先用 dm rename 调整命名"
+            );
+        }
+    }
+    // Existing identical binaries are renamed in one transaction, before replacements.
+    for (old, rename) in renames {
+        if let Some((id, _)) = commands
+            .iter()
+            .find(|(id, name)| **id != old.info.id && *name == *rename)
+        {
+            anyhow::bail!("命令名 {rename} 仍由 {id} 使用，请先用 dm rename 调整命名");
+        }
+    }
+    let mut waiting = pending;
+    let mut ready = Vec::with_capacity(waiting.len());
+    while !waiting.is_empty() {
+        let next = waiting
+            .iter()
+            .position(|item| {
+                let info = &item.candidate.info;
+                info.local_command.as_ref().is_none_or(|alias| {
+                    !commands
+                        .iter()
+                        .any(|(id, name)| id != &info.id && alias == name)
+                })
+            })
+            .context("插件替换需要相互交换执行名，请先用 dm rename 将其中一个改为临时名称后重试")?;
+        let item = waiting.remove(next);
+        let id = &item.candidate.info.id;
+        commands.insert(id.clone(), planned[id].clone());
+        ready.push(item);
+    }
+    Ok(ready)
+}
+
 pub async fn restore(
     config: &Config,
     path: &Path,
@@ -372,7 +462,7 @@ pub async fn restore(
         manifest.plugins.len()
     );
     let mut ids = BTreeSet::new();
-    let mut aliases = BTreeSet::new();
+    let mut aliases = BTreeMap::new();
     let mut entries = Vec::new();
     for mut entry in manifest.plugins {
         let relative_path = entry.id.clone();
@@ -386,7 +476,10 @@ pub async fn restore(
             "清单缺少插件版本"
         );
         if let Some(alias) = &entry.local_command {
-            ensure!(aliases.insert(alias.clone()), "清单中命令名 {alias} 重复");
+            ensure!(
+                aliases.insert(alias.clone(), entry.id.clone()).is_none(),
+                "清单中命令名 {alias} 重复"
+            );
         }
         ensure!(ids.insert(entry.id.clone()), "清单中插件 {} 重复", entry.id);
         entries.push((entry, relative_path));
@@ -470,12 +563,14 @@ pub async fn restore(
             .info
             .local_command
             .clone_from(&entry.local_command);
-        pending.push((
+        pending.push(PreparedRestore {
             candidate,
-            actual_origin,
-            install::Publish::Restore(previous, legacy_id),
-        ));
+            origin: actual_origin,
+            previous,
+            legacy_id,
+        });
     }
+    let pending = plan_restore_commands(config, &renames, pending, &aliases)?;
     if !renames.is_empty() {
         let _locks = renames
             .iter()
@@ -494,8 +589,9 @@ pub async fn restore(
         }
         db.conn.execute_batch("COMMIT")?;
     }
-    for (candidate, origin, mode) in pending {
-        let id = candidate.publish(config, origin, mode).await?;
+    for item in pending {
+        let mode = install::Publish::Restore(item.previous, item.legacy_id);
+        let id = item.candidate.publish(config, item.origin, mode).await?;
         println!("已恢复 {id}");
     }
     Ok(())

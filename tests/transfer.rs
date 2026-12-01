@@ -916,6 +916,36 @@ fn restore_keeps_local_commands_in_manifests_and_bundles() {
 }
 
 #[test]
+fn restore_reports_alias_conflicts_before_installing_other_plugins() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let source = dir.join("source");
+    let dest = dir.join("dest");
+    let call = |home: &Path, args: &[&str], ok| run(home, dir, dir, args, ok);
+    script(&dir.join("a"), &plugin("@test/first", "1"));
+    script(&dir.join("b"), &plugin("@test/second", "1"));
+    script(&dir.join("c"), &plugin("@local/report", "1"));
+    call(&source, &["install", "a"], true);
+    call(&source, &["install", "b", "--as", "report"], true);
+    call(&source, &["export", "--bundle", "kit"], true);
+    call(&dest, &["install", "c"], true);
+    let before = call(&dest, &["list"], true);
+    let error = call(&dest, &["install", "--offline", "kit", "--replace"], false);
+    for expected in ["@test/second", "@local/report", "dm rename"] {
+        assert!(error.contains(expected), "{error}");
+    }
+    assert_eq!(before, call(&dest, &["list"], true));
+
+    call(&source, &["rename", "@test/second", "--reset"], true);
+    call(&source, &["export", "manifest.toml"], true);
+    call(&dest, &["rename", "@local/report", "second"], true);
+    let before = call(&dest, &["list"], true);
+    let error = call(&dest, &["restore", "manifest.toml"], false);
+    assert!(error.contains("@local/report") && error.contains("@test/second"));
+    assert_eq!(before, call(&dest, &["list"], true));
+}
+
+#[test]
 fn target_bundle_downloads_checked_assets_and_defers_metadata_until_restore() {
     use sha2::{Digest, Sha256};
     let temp = tempfile::tempdir().unwrap();
