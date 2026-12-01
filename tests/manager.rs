@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn cli(dir: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_dameng_cli"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_dm-cli"));
     cmd.current_dir(dir).env("DAMENG_CLI_HOME", dir);
     cmd
 }
