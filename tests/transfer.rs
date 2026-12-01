@@ -1236,22 +1236,35 @@ fn rollback_rejects_an_upgrade_prepared_for_an_earlier_activation() {
     let id = "@test/reentrant";
     let call = |args: &[&str], ok| run(dir, dir, dir, args, ok);
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_dm"), dir.join("dm")).unwrap();
-    script(&dir.join("source"), &plugin(id, "1"));
-    call(&["install", "source"], true);
-    script(&dir.join("intermediate"), &plugin(id, "2"));
-    let third_version = plugin(id, "3").replace(
-        "#!/bin/sh",
+    script(&dir.join("git"), "#!/bin/sh\nexec /bin/cat revision\n");
+    script(
+        &dir.join("cargo"),
         r#"#!/bin/sh
+set -eu
+while [ "$1" != --root ]; do shift; done
+out="$2/bin"
+# The upgrade already selected the old activation. Replace and roll it back
+# before returning the new build, outside the plugin metadata probe timeout.
 if [ -f simulate-rollback ]; then
-    dm install intermediate --replace >&2 || exit 1
-    dm rollback @test/reentrant >&2 || exit 1
-fi"#,
+    dm install intermediate --replace
+    dm rollback @test/reentrant
+fi
+/bin/mkdir -p "$out"
+/bin/cp source "$out/reentrant"
+"#,
     );
-    script(&dir.join("source"), &third_version);
+    fs::write(dir.join("revision"), format!("{}\tHEAD\n", "1".repeat(40))).unwrap();
+    script(&dir.join("source"), &plugin(id, "1"));
+    call(&["install", "--github", "test/reentrant"], true);
+    fs::write(dir.join("revision"), format!("{}\tHEAD\n", "3".repeat(40))).unwrap();
+    script(&dir.join("source"), &plugin(id, "3"));
+    script(&dir.join("intermediate"), &plugin(id, "2"));
     call(&["update"], true);
     fs::write(dir.join("simulate-rollback"), "").unwrap();
-    assert!(call(&["upgrade", id], false).contains("已被其他进程修改"));
-    assert!(call(&["show", id], true).contains("version = \"1\""));
+    let error = call(&["upgrade", id], false);
+    assert!(error.contains("已被其他进程修改"), "{error}");
+    let active = call(&["show", id], true);
+    assert!(active.contains("version = \"1\""), "{active}");
 }
 
 #[test]
