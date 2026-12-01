@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use duckdb::{Connection, OptionalExt, Row, params};
@@ -302,8 +302,4 @@ impl Catalog {
         }
         Ok(rows)
     }
-}
-
-pub fn bin_dir(dir: &Path) -> PathBuf {
-    dir.join("bin")
 }

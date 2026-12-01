@@ -91,6 +91,8 @@ fn install_binary_and_manage_lifecycle() {
     assert_eq!(fs::read_dir(dir.join("bin")).unwrap().count(), 1);
     call(dir, &["remove", "log-levels"], true);
     call(dir, &["show", "log-levels"], false);
+    assert!(call(dir, &["show", "log-levels", "--path"], false).contains("找不到已安装的插件"));
+    assert!(call(dir, &["show", "instance", "--path"], false).contains("内置插件"));
     assert_eq!(fs::read_dir(dir.join("bin")).unwrap().count(), 0);
 }
 
@@ -378,4 +380,100 @@ latest = "new-commit"
     call(dir, &["remove", "legacy"], true);
     assert_eq!(fs::read_to_string(&path).unwrap(), record);
     call(dir, &["show", "legacy"], false);
+}
+
+#[test]
+fn xdg_paths_and_plugin_lifecycle_use_separate_storage() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let config_home = root.join("config");
+    let data_home = root.join("data");
+    let state_home = root.join("state");
+    let cmd = |args: &[&str]| {
+        checked(
+            Command::new(env!("CARGO_BIN_EXE_dm-cli"))
+                .current_dir(&root)
+                .env_remove("DAMENG_CLI_HOME")
+                .env("HOME", &root)
+                .env("USERPROFILE", &root)
+                .env("XDG_CONFIG_HOME", &config_home)
+                .env("XDG_DATA_HOME", &data_home)
+                .env("XDG_STATE_HOME", &state_home)
+                .args(args),
+        )
+    };
+    let location = |key| {
+        let output = cmd(&["config", "--path", key]);
+        assert_eq!(output.lines().count(), 1);
+        std::path::PathBuf::from(output.trim_end())
+    };
+    let config = location("config");
+    let data = location("data");
+    let plugins = location("plugins");
+    let log = location("log");
+    assert_eq!(config, config_home.join("dm-cli/config.toml"));
+    assert_eq!(data, data_home.join("dm-cli/data"));
+    assert_eq!(plugins, data_home.join("dm-cli/plugins"));
+    assert_eq!(log, state_home.join("dm-cli/dm-cli.log"));
+    assert!(config.is_file() && log.is_file());
+    let displayed = cmd(&["config"]);
+    for path in [&config, &data, &plugins, &log, &data.join("plugins.duckdb")] {
+        assert!(
+            displayed.contains(path.to_string_lossy().as_ref()),
+            "{displayed}"
+        );
+    }
+
+    let binary = root.join(format!("sample{}", std::env::consts::EXE_SUFFIX));
+    let compile = |version: &str| {
+        checked(
+            Command::new("rustc")
+                .env("CARGO_PKG_VERSION", version)
+                .arg(example().join("src/main.rs"))
+                .arg("-o")
+                .arg(&binary),
+        );
+    };
+    compile("1.0");
+    cmd(&["install", binary.to_str().unwrap()]);
+    let plugin_file = || {
+        let files = fs::read_dir(&plugins)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect::<Vec<_>>();
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(files[0].is_file());
+        files.into_iter().next().unwrap()
+    };
+    let installed_path = || {
+        let stdout = cmd(&["show", "log-levels", "--path"]);
+        assert_eq!(stdout.lines().count(), 1);
+        let path = std::path::PathBuf::from(stdout.trim_end());
+        assert!(path.is_absolute());
+        path
+    };
+    let original = plugin_file();
+    assert_eq!(installed_path(), original);
+    assert!(checked(Command::new(&original).arg("--dameng-plugin-info")).contains("1.0"));
+    assert!(cmd(&["list"]).contains("log-levels\t自定义\t1.0"));
+    assert!(data.join("plugins.duckdb").is_file());
+    assert!(data.join("catalog.lock").is_file());
+    assert!(!plugins.join("plugins.duckdb").exists());
+    let other_data = data.join("user-data.txt");
+    fs::write(&other_data, "keep").unwrap();
+    compile("2.0");
+    assert!(cmd(&["update"]).contains("1.0 → 2.0"));
+    assert!(cmd(&["upgrade", "--dry-run"]).contains("1.0 → 2.0"));
+    assert!(original.exists());
+    assert!(cmd(&["upgrade"]).contains("已升级"));
+    assert!(!original.exists());
+    let replacement = plugin_file();
+    assert_eq!(installed_path(), replacement);
+    assert!(checked(Command::new(&replacement).arg("--dameng-plugin-info")).contains("2.0"));
+    assert!(cmd(&["show", "log-levels"]).contains("2.0"));
+    cmd(&["remove", "log-levels"]);
+    assert!(!replacement.exists());
+    assert_eq!(fs::read_dir(&plugins).unwrap().count(), 0);
+    assert_eq!(fs::read_to_string(other_data).unwrap(), "keep");
+    assert!(cmd(&["list"]).contains("instance\t内置"));
 }

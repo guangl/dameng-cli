@@ -18,17 +18,19 @@
 
 | 适用范围 | 参数 | 值、默认值和效果 |
 | --- | --- | --- |
-| 全局 | `--home <DIR>` | 指定配置根目录，可放在子命令前后。优先级依次为该参数、`DAMENG_CLI_HOME`、`$XDG_CONFIG_HOME/dameng_cli`、`$HOME/.config/dameng_cli`。 |
+| 全局 | `--home <DIR>` | 指定配置根目录，可放在子命令前后。优先于 `DAMENG_CLI_HOME`。省略两者时使用 XDG 配置、数据和状态目录。 |
 | 顶层及管理子命令 | `-h, --help` | 显示当前命令的用法并退出。 |
 | 顶层 | `-V, --version` | 显示管理器版本。插件版本用 `show <ID>` 查看。 |
 | `install` | `<FILE>` 或 `--github <仓库>` | 两者必选其一。`FILE` 是本地文件路径；仓库接受 `OWNER/REPO`、GitHub HTTPS 地址及其 `.git` 形式。 |
 | GitHub 安装 | `--rev <COMMIT>` | 固定到指定提交，建议使用完整 SHA。省略则跟踪默认分支的 HEAD。 |
 | GitHub 安装 | `--package <PACKAGE>` | 指定 Cargo 工作区中的包名，取自该包的 `Cargo.toml`。 |
 | GitHub 安装 | `--bin <BIN>` | 指定 Cargo 二进制目标名，适用于一个包提供多个程序。最终需要选出一个程序。 |
+| `show <ID>` | `--path` | 输出已安装插件的可执行文件绝对路径。可用 `"$(dm-cli show dm-upgrade-remind --path)" --help` 调用托管程序。 |
+| `config` | `--path <config\|plugins\|data\|log>` | 输出选定项目的绝对路径。config 和 log 为文件，plugins 和 data 为目录。 |
 | `install` | `--replace` | 替换已有的同 ID 自定义插件，并登记本次来源和构建选项。默认遇到重复 ID 会报错。 |
 | `upgrade` | `-n, --dry-run` | 显示可升级项；预览时也会按需刷新索引。默认直接执行升级。 |
 
-安装本地二进制需要可执行文件与本机系统和架构匹配；从 GitHub 构建还需要 Git、Cargo 和 Rust 工具链。管理器目录中的 `config.toml` 支持 `plugin_dir`、`log.file`、`log.level`。插件的更新比较规则、日志级别和配置样例见[项目说明](../README.md)。
+安装本地二进制需要可执行文件与本机系统和架构匹配；从 GitHub 构建还需要 Git、Cargo 和 Rust 工具链。管理器目录中的 `config.toml` 支持 `plugins_dir`、`data_dir`、`log.file`、`log.level`，兼容旧版的 `plugin_dir`。插件的更新比较规则、日志级别和配置样例见[项目说明](../README.md)。
 
 ## 从安装到升级
 

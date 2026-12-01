@@ -37,11 +37,11 @@ fn pinned(plugin: &Installed) -> Option<&str> {
         .map(|(_, rev)| rev)
 }
 
-fn probe(dir: &Path, plugin: &Installed, now: u64) -> Result<SourceIndex> {
+fn probe(plugins: &Path, plugin: &Installed, now: u64) -> Result<SourceIndex> {
     let latest = if plugin.source.starts_with("https://github.com/") {
         install::head(&install::github_url(&plugin.source)?)?
     } else {
-        let info = install::source_info(dir, Path::new(&plugin.source))?;
+        let info = install::source_info(plugins, Path::new(&plugin.source))?;
         ensure!(
             info.id == plugin.info.id,
             "来源文件的插件 ID 为 {}，预期为 {}",
@@ -59,7 +59,7 @@ fn probe(dir: &Path, plugin: &Installed, now: u64) -> Result<SourceIndex> {
 // Only stale entries require a worker. Keep registry locks out of source probes,
 // then merge the observations once, checking for replacements and concurrent refreshes.
 fn refresh_indices<'a>(
-    dir: &Path,
+    config: &Config,
     plugins: &[&'a Installed],
     force: bool,
 ) -> Result<BTreeMap<&'a str, Result<SourceIndex>>> {
@@ -83,7 +83,7 @@ fn refresh_indices<'a>(
     let observe = |group: &[&'a Installed]| {
         group
             .iter()
-            .map(|&p| (p, probe(dir, p, now)))
+            .map(|&p| (p, probe(&config.plugins, p, now)))
             .collect::<Vec<_>>()
     };
     let observations = if stale.len() == 1 {
@@ -112,7 +112,7 @@ fn refresh_indices<'a>(
         }
     }
     if !pending.is_empty() {
-        let mut db = Catalog::open(dir)?;
+        let mut db = Catalog::open(&config.data)?;
         let tx = db.conn.transaction()?;
         tx.execute_batch(
             "CREATE TEMP TABLE observations (
@@ -166,7 +166,7 @@ fn refresh_indices<'a>(
 }
 
 fn process_plugin(
-    dir: &Path,
+    config: &Config,
     plugin: &Installed,
     operation: Operation,
     refreshed: Option<Result<SourceIndex>>,
@@ -199,8 +199,9 @@ fn process_plugin(
             revision: latest.clone(),
             ..plugin.build.clone().unwrap_or_default()
         };
-        let candidate = install::build_github(dir, &install::github_url(source)?, &build)?;
-        candidate.publish(dir, source.clone(), Some(build), true, Some(plugin))?;
+        let candidate =
+            install::build_github(&config.plugins, &install::github_url(source)?, &build)?;
+        candidate.publish(config, source.clone(), Some(build), true, Some(plugin))?;
         return Ok(format!("已升级到提交 {short}"));
     }
 
@@ -213,12 +214,12 @@ fn process_plugin(
         Ordering::Equal => Ok(format!("已是最新版本 {old}")),
         Ordering::Greater if !apply => Ok(format!("可升级 {old} → {latest}")),
         Ordering::Greater => {
-            let candidate = install::Candidate::prepare(dir, Path::new(source))?;
+            let candidate = install::Candidate::prepare(&config.plugins, Path::new(source))?;
             ensure!(
                 &candidate.info.version == latest,
                 "来源文件的版本已变化，请重新运行 dm-cli update"
             );
-            candidate.publish(dir, source.clone(), None, true, Some(plugin))?;
+            candidate.publish(config, source.clone(), None, true, Some(plugin))?;
             Ok(format!("已升级 {old} → {latest}"))
         }
     }
@@ -226,7 +227,7 @@ fn process_plugin(
 
 pub fn process(config: &Config, ids: &[String], operation: Operation) -> Result<()> {
     let selected = {
-        let db = Catalog::read(&config.plugins)?;
+        let db = Catalog::read(&config.data)?;
         if ids.is_empty() {
             db.all_installed()?
         } else {
@@ -245,20 +246,11 @@ pub fn process(config: &Config, ids: &[String], operation: Operation) -> Result<
         }
     };
     let plugins: Vec<_> = selected.iter().collect();
-    let mut refreshed = refresh_indices(
-        &config.plugins,
-        &plugins,
-        matches!(operation, Operation::Update),
-    )?;
+    let mut refreshed = refresh_indices(config, &plugins, matches!(operation, Operation::Update))?;
     let mut failed = 0;
     for plugin in plugins {
         let name = &plugin.info.id;
-        match process_plugin(
-            &config.plugins,
-            plugin,
-            operation,
-            refreshed.remove(name.as_str()),
-        ) {
+        match process_plugin(config, plugin, operation, refreshed.remove(name.as_str())) {
             Ok(result) => {
                 println!("{name}  {result}");
                 config.record(Level::Info, &format!("{name} {result}"));
