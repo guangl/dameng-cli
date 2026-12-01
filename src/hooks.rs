@@ -43,6 +43,7 @@ pub async fn run(
     info: &PluginInfo,
     hook: Hook,
     previous: Option<&str>,
+    data_id: &str,
 ) -> Result<()> {
     if !info.capabilities.hooks.contains(&hook) {
         return Ok(());
@@ -63,7 +64,7 @@ pub async fn run(
         .stdin(Stdio::null())
         .env("DM_PLUGIN_ID", id)
         .env("DM_PLUGIN_VERSION", &info.version)
-        .env("DM_PLUGIN_DATA_DIR", config.data.join(id))
+        .env("DM_PLUGIN_DATA_DIR", config.data.join(data_id))
         .env_remove("DM_PLUGIN_PREVIOUS_VERSION");
     if let Some(home) = &config.legacy_home {
         cmd.env("DAMENG_CLI_HOME", home);

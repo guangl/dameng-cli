@@ -8,7 +8,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if first == "--dameng-plugin-info" {
         println!(
             r#"api_version = 1
-id = "log-levels"
+id = "@guangl/log-levels"
 name = "日志级别统计"
 description = "按行统计含 ERROR 或 WARN 级别标记的日志"
 version = "{}""#,

@@ -53,7 +53,7 @@ async fn probe(plugins: &Path, plugin: &Installed, now: u64) -> Result<SourceInd
     } else {
         let info = install::source_info(plugins, Path::new(&plugin.origin.source)).await?;
         ensure!(
-            info.id == plugin.info.id,
+            info.id == plugin.info.id || plugin.legacy_id.as_deref() == Some(&info.id),
             "来源文件的插件 ID 为 {}，预期为 {}",
             info.id,
             plugin.info.id

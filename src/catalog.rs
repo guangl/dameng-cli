@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 pub struct PluginInfo {
     pub api_version: u32,
     pub id: String,
+    #[serde(skip)]
+    pub local_command: Option<String>,
     pub name: String,
     pub description: String,
     pub version: String,
@@ -22,6 +24,8 @@ pub struct PluginInfo {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Capabilities {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub hooks: BTreeSet<Hook>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -36,13 +40,27 @@ pub struct ConfigItem {
 }
 
 impl PluginInfo {
+    pub fn command_name(&self) -> &str {
+        self.local_command
+            .as_deref()
+            .or(self.capabilities.command.as_deref())
+            .unwrap_or_else(|| self.id.rsplit('/').next().unwrap_or(&self.id))
+    }
+
     pub fn validate(&self) -> Result<()> {
+        validate_id(&self.id)?;
+        self.validate_fields()
+    }
+
+    pub fn validate_fields(&self) -> Result<()> {
         ensure!(
             self.api_version == 1,
             "不支持插件接口版本 {}",
             self.api_version
         );
-        validate_id(&self.id)?;
+        if let Some(command) = &self.capabilities.command {
+            validate_command(command)?;
+        }
         for value in [&self.name, &self.description, &self.version] {
             ensure!(
                 !value.trim().is_empty() && !value.chars().any(char::is_control),
@@ -53,15 +71,64 @@ impl PluginInfo {
     }
 }
 
-pub fn validate_id(id: &str) -> Result<()> {
+fn valid_component(value: &str) -> bool {
+    value
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphanumeric)
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_'))
+}
+
+fn is_builtin(name: &str) -> bool {
+    use clap::CommandFactory;
+    let mut cli = crate::cli::Cli::command();
+    cli.build();
+    cli.find_subcommand(name).is_some()
+}
+
+fn validate_command(command: &str) -> Result<()> {
     ensure!(
-        id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-            && id
+        command
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+            && command
                 .bytes()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_')),
-        "无效的插件 ID"
+                .all(|c| c.is_ascii_alphanumeric() || b"._-+".contains(&c)),
+        "无效的插件命令名 {command:?}"
     );
     Ok(())
+}
+
+pub fn validate_id(id: &str) -> Result<()> {
+    ensure!(
+        id.strip_prefix('@')
+            .and_then(|s| s.split_once('/'))
+            .is_some_and(|(author, name)| valid_component(author) && valid_component(name)),
+        "无效的插件 ID {id:?}，需要 @作者名/插件名（两段均以小写字母或数字开头，可包含 - 和 _）"
+    );
+    Ok(())
+}
+
+// Only old catalogs, upgrades and restores may supply a bare metadata ID.
+pub fn migrate_id(id: &str, source: &str) -> Result<String> {
+    if valid_component(id) {
+        let owner = source
+            .strip_prefix("https://github.com/")
+            .and_then(|repo| repo.split_once('/'))
+            .map_or_else(
+                || "local".to_owned(),
+                |(owner, _)| owner.to_ascii_lowercase(),
+            );
+        let scoped = format!("@{owner}/{id}");
+        validate_id(&scoped)?;
+        Ok(scoped)
+    } else {
+        validate_id(id)?;
+        Ok(id.to_owned())
+    }
 }
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -109,14 +176,17 @@ pub struct Installed {
     #[serde(flatten)]
     pub origin: Source,
     pub executable: String,
+    #[serde(skip)]
+    pub legacy_id: Option<String>,
+    #[serde(skip)]
+    pub legacy_data_dir: bool,
     pub index: Option<SourceIndex>,
 }
 
-const SCHEMA_VERSION: u32 = 4;
+const SCHEMA_VERSION: u32 = 8;
 pub const DATABASE: &str = "plugins.duckdb";
 const INFO: &str = "id, api_version, name, description, version, capabilities";
-const SOURCE_COLUMNS: &str =
-    "source, executable, revision, package, bin, checked_at, latest, release_tag";
+const SOURCE_COLUMNS: &str = "source, executable, revision, package, bin, checked_at, latest, release_tag, legacy_id, legacy_data_dir";
 
 pub struct Catalog {
     // Drop the database handle before releasing the cross-process lock.
@@ -127,6 +197,7 @@ pub struct Catalog {
 fn info_row(r: &Row<'_>) -> duckdb::Result<PluginInfo> {
     Ok(PluginInfo {
         id: r.get(0)?,
+        local_command: r.get("local_command")?,
         api_version: r.get(1)?,
         name: r.get(2)?,
         description: r.get(3)?,
@@ -161,13 +232,34 @@ fn installed_row(r: &Row<'_>) -> duckdb::Result<Installed> {
             release_tag: r.get(13)?,
         },
         executable: r.get(7)?,
+        legacy_id: r.get(14)?,
+        legacy_data_dir: r.get(15)?,
         index,
     })
 }
 
 impl Installed {
+    pub fn data_id(&self) -> &str {
+        if self.legacy_data_dir {
+            self.info.id.split_once('/').expect("validated plugin ID").1
+        } else {
+            &self.info.id
+        }
+    }
+
     fn validate(&self) -> Result<()> {
         self.info.validate()?;
+        if let Some(legacy) = &self.legacy_id {
+            ensure!(
+                valid_component(legacy)
+                    && self
+                        .info
+                        .id
+                        .split_once('/')
+                        .is_some_and(|(_, name)| name == legacy),
+                "旧插件 ID 与完整 ID 不符"
+            );
+        }
         ensure!(
             Path::new(&self.executable)
                 .file_name()
@@ -185,11 +277,11 @@ impl Installed {
         let build = self.origin.build.as_ref();
         let index = self.index.as_ref();
         conn.prepare_cached("INSERT OR REPLACE INTO plugins
-            (id,api_version,name,description,version,origin,source,executable,revision,package,bin,checked_at,latest,release_tag,capabilities)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(params![info.id,info.api_version,info.name,
+            (id,api_version,name,description,version,origin,source,executable,revision,package,bin,checked_at,latest,release_tag,capabilities,legacy_id,legacy_data_dir,local_command)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(params![info.id,info.api_version,info.name,
             info.description,info.version,self.origin.kind(),self.origin.source,self.executable,
             build.map(|b| &b.revision),build.and_then(|b| b.package.as_ref()),build.and_then(|b| b.bin.as_ref()),
-            index.map(|i| i.checked_at),index.map(|i| &i.latest),&self.origin.release_tag,toml::to_string(&info.capabilities)?])?;
+            index.map(|i| i.checked_at),index.map(|i| &i.latest),&self.origin.release_tag, toml::to_string(&info.capabilities)?,&self.legacy_id,self.legacy_data_dir,&info.local_command])?;
         Ok(())
     }
 }
@@ -260,7 +352,21 @@ impl Catalog {
         let mut db = Self::connect(dir, false)?;
         match db.schema_version()? {
             Some(SCHEMA_VERSION) => {}
-            Some(1..=3) => db.initialize(dir, true)?,
+            Some(version @ 5..=7) => {
+                let tx = db.conn.transaction()?;
+                if version < 7 {
+                    tx.execute_batch("ALTER TABLE plugins ADD COLUMN local_command VARCHAR")?;
+                }
+                if version >= 6 {
+                    tx.execute_batch("DROP TABLE command_preferences")?;
+                }
+                tx.execute(
+                    "UPDATE dm_catalog_meta SET schema_version=?",
+                    [SCHEMA_VERSION],
+                )?;
+                tx.commit()?;
+            }
+            Some(1..=4) => db.initialize(dir, true)?,
             None => db.initialize(dir, false)?,
             Some(version) => anyhow::bail!("不支持插件数据库结构版本 {version}"),
         }
@@ -281,6 +387,22 @@ impl Catalog {
                 "INSERT INTO plugins BY NAME SELECT * FROM plugins_old WHERE origin <> 'builtin';
                               DROP TABLE plugins_old;",
             )?;
+            let mut stmt = tx.prepare("SELECT id, source FROM plugins")?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<duckdb::Result<Vec<_>>>()?;
+            drop(stmt);
+            for (id, source) in rows {
+                let scoped = migrate_id(&id, &source)?;
+                if scoped != id {
+                    tx.execute(
+                        "UPDATE plugins SET id=?, legacy_id=id, legacy_data_dir=true WHERE id=?",
+                        params![scoped, id],
+                    )?;
+                }
+            }
         } else {
             #[derive(Deserialize)]
             struct LegacyCatalog {
@@ -291,8 +413,17 @@ impl Catalog {
                 Ok(text) => {
                     let old: LegacyCatalog = toml::from_str(&text)
                         .with_context(|| format!("无法迁移 {}", legacy.display()))?;
-                    for (id, plugin) in old.custom {
+                    let mut ids = BTreeSet::new();
+                    for (id, mut plugin) in old.custom {
                         ensure!(id == plugin.info.id, "插件记录 ID 不一致");
+                        plugin.info.id = migrate_id(&id, &plugin.origin.source)?;
+                        plugin.legacy_data_dir = id != plugin.info.id;
+                        plugin.legacy_id = (id != plugin.info.id).then_some(id);
+                        ensure!(
+                            ids.insert(plugin.info.id.clone()),
+                            "迁移后插件 ID 重复：{}",
+                            plugin.info.id
+                        );
                         plugin.write(&tx)?;
                     }
                 }
@@ -306,18 +437,83 @@ impl Catalog {
     }
 
     pub fn list(&self) -> Result<Vec<(PluginInfo, String)>> {
-        let mut q = self
-            .conn
-            .prepare(&format!("SELECT {INFO},origin FROM plugins ORDER BY id"))?;
+        let mut q = self.conn.prepare(&format!(
+            "SELECT {INFO},origin,local_command FROM plugins ORDER BY id"
+        ))?;
         Ok(q.query_map([], |r| Ok((info_row(r)?, r.get(6)?)))?
             .collect::<duckdb::Result<_>>()?)
     }
 
+    pub fn check_local_command(&self, id: &str, name: &str) -> Result<()> {
+        validate_command(name)?;
+        ensure!(!is_builtin(name), "{name} 是 dm 内置命令");
+        if let Some((other, _)) = self
+            .list()?
+            .into_iter()
+            .find(|(info, _)| info.id != id && info.command_name() == name)
+        {
+            anyhow::bail!("命令名 {name} 已被 {} 使用", other.id);
+        }
+        Ok(())
+    }
+
+    pub fn rename_command(&self, id: &str, name: Option<&str>) -> Result<String> {
+        let mut plugin = self
+            .installed(id)?
+            .with_context(|| format!("找不到已安装的插件 {id}"))?;
+        if let Some(name) = name {
+            self.check_local_command(id, name)?;
+        }
+        self.conn.execute(
+            "UPDATE plugins SET local_command=? WHERE id=?",
+            params![name, id],
+        )?;
+        plugin.info.local_command = name.map(str::to_owned);
+        Ok(plugin.info.command_name().to_owned())
+    }
+
+    pub fn resolve_command(&self, selector: &str) -> Result<Option<Installed>> {
+        let scoped = selector.starts_with('@');
+        if scoped {
+            validate_id(selector)?;
+        } else {
+            validate_command(selector)?;
+        }
+
+        let plugins = self.list()?;
+        let command = if scoped {
+            let Some((info, _)) = plugins.iter().find(|(info, _)| info.id == selector) else {
+                return Ok(None);
+            };
+            info.command_name()
+        } else {
+            selector
+        };
+
+        let ids: Vec<_> = plugins
+            .iter()
+            .filter(|(info, _)| info.command_name() == command)
+            .map(|(info, _)| info.id.as_str())
+            .collect();
+        match ids.as_slice() {
+            [] => Ok(None),
+            [id] if !is_builtin(command) => self.installed(id),
+            [id] => anyhow::bail!(
+                "插件 {id} 的执行名 {command} 与 dm 内置命令重名，请先运行 dm rename {id} <新命令名>"
+            ),
+            [first, ..] => anyhow::bail!(
+                "多个插件使用执行名 {command}：{}。请先用 dm rename {first} <新命令名> 改名，直到执行名唯一。",
+                ids.join("、")
+            ),
+        }
+    }
+
     pub fn installed(&self, id: &str) -> Result<Option<Installed>> {
+        validate_id(id)?;
         let plugin = self
             .conn
             .query_row(
-                &format!("SELECT {INFO},{SOURCE_COLUMNS} FROM plugins WHERE id=?"),
+                &format!("SELECT {INFO},{SOURCE_COLUMNS},local_command FROM plugins WHERE id=?"),
                 [id],
                 installed_row,
             )
@@ -330,7 +526,7 @@ impl Catalog {
 
     pub fn all_installed(&self) -> Result<Vec<Installed>> {
         let mut q = self.conn.prepare(&format!(
-            "SELECT {INFO},{SOURCE_COLUMNS} FROM plugins ORDER BY id"
+            "SELECT {INFO},{SOURCE_COLUMNS},local_command FROM plugins ORDER BY id"
         ))?;
         let rows = q
             .query_map([], installed_row)?

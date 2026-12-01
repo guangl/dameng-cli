@@ -25,5 +25,5 @@ WARN	1
 
 ```sh
 dm install target/release/log-levels
-dm show log-levels
+dm show @guangl/log-levels
 ```

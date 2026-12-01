@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::{Catalog, Source, validate_id};
+use crate::catalog::{Catalog, Source, migrate_id, validate_id};
 use crate::config::Config;
 use crate::install::{self, Candidate};
 use crate::release::{self, TARGET, sha256};
@@ -27,6 +27,8 @@ struct Manifest {
 #[derive(Serialize, Deserialize)]
 struct Entry {
     id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    legacy_id: Option<String>,
     version: String,
     sha256: String,
     #[serde(flatten)]
@@ -36,6 +38,12 @@ struct Entry {
 impl Entry {
     fn validate(&self) -> Result<()> {
         validate_id(&self.id)?;
+        if let Some(legacy) = &self.legacy_id {
+            ensure!(
+                legacy != &self.id && migrate_id(legacy, &self.origin.source)? == self.id,
+                "旧插件 ID 与清单不匹配"
+            );
+        }
         ensure!(
             self.sha256.len() == 64 && self.sha256.bytes().all(|b| b.is_ascii_hexdigit()),
             "无效的 SHA-256"
@@ -65,6 +73,7 @@ impl Entry {
         &self,
         config: &Config,
         files: Option<&Path>,
+        relative_path: &str,
         same_target: bool,
     ) -> Result<(Candidate, Source)> {
         let origin = &self.origin;
@@ -95,15 +104,15 @@ impl Entry {
             }
             _ => {
                 let path = if let Some(dir) = files {
-                    dir.join(&self.id)
+                    dir.join(relative_path)
                 } else {
                     PathBuf::from(&origin.source)
                 };
                 let path = path.canonicalize().with_context(|| {
                     format!(
-                        "缺少本地插件 {}。可在 --files-dir 目录中提供名为 {} 的程序",
+                        "缺少本地插件 {}。可在 --files-dir 目录中提供相对路径为 {} 的程序",
                         path.display(),
-                        self.id
+                        relative_path
                     )
                 })?;
                 let candidate = Candidate::prepare_checked(
@@ -141,6 +150,7 @@ pub fn export(config: &Config, destination: &Path, bundle: bool) -> Result<()> {
             let hash = if let Some(stage) = &staging {
                 let rel = format!("plugins/{}", item.info.id);
                 let dest = stage.path().join(&rel);
+                fs::create_dir_all(dest.parent().unwrap())?;
                 fs::copy(installed, &dest)?;
                 let hash = sha256(&dest)?;
                 checksums.push_str(&format!("{hash}  {rel}\n"));
@@ -150,6 +160,7 @@ pub fn export(config: &Config, destination: &Path, bundle: bool) -> Result<()> {
             };
             entries.push(Entry {
                 id: item.info.id,
+                legacy_id: item.legacy_id,
                 version: item.info.version,
                 sha256: hash,
                 origin: item.origin,
@@ -157,7 +168,7 @@ pub fn export(config: &Config, destination: &Path, bundle: bool) -> Result<()> {
         }
     }
     let manifest = toml::to_string_pretty(&Manifest {
-        format: 1,
+        format: 2,
         target: TARGET.into(),
         plugins: entries,
     })?;
@@ -197,7 +208,11 @@ pub async fn restore(
             .await
             .with_context(|| format!("读取清单 {}", manifest_path.display()))?,
     )?;
-    ensure!(manifest.format == 1, "不支持清单格式 {}", manifest.format);
+    ensure!(
+        matches!(manifest.format, 1 | 2),
+        "不支持清单格式 {}",
+        manifest.format
+    );
     let same_target = manifest.target == TARGET;
     ensure!(
         !offline || same_target,
@@ -210,12 +225,19 @@ pub async fn restore(
         manifest.plugins.len()
     );
     let mut ids = BTreeSet::new();
-    for entry in &manifest.plugins {
+    let mut entries = Vec::new();
+    for mut entry in manifest.plugins {
+        let relative_path = entry.id.clone();
+        if manifest.format == 1 {
+            entry.id = migrate_id(&entry.id, &entry.origin.source)?;
+            entry.legacy_id = (relative_path != entry.id).then(|| relative_path.clone());
+        }
         entry.validate()?;
-        ensure!(ids.insert(&entry.id), "清单中插件 {} 重复", entry.id);
+        ensure!(ids.insert(entry.id.clone()), "清单中插件 {} 重复", entry.id);
+        entries.push((entry, relative_path));
     }
     let mut pending = Vec::new();
-    for entry in &manifest.plugins {
+    for (entry, relative_path) in &entries {
         let origin = &entry.origin;
         let previous = Catalog::lookup(&config.data, &entry.id).await?;
         let existing_matches = if let Some(old) = &previous {
@@ -235,20 +257,27 @@ pub async fn restore(
         };
         if existing_matches {
             if offline {
-                release::verify(&path.join("plugins").join(&entry.id), &entry.sha256).await?;
+                release::verify(&path.join("plugins").join(relative_path), &entry.sha256).await?;
             }
             println!("{} 已安装", entry.id);
             continue;
         }
 
-        let (candidate, actual_origin) = if offline {
-            let binary = path.join("plugins").join(&entry.id);
+        let (mut candidate, actual_origin) = if offline {
+            let binary = path.join("plugins").join(relative_path);
             (
                 Candidate::prepare_checked(&config.plugins, &binary, Some(&entry.sha256)).await?,
                 origin.clone(),
             )
         } else {
-            entry.online(config, files, same_target).await?
+            entry
+                .online(config, files, relative_path, same_target)
+                .await?
+        };
+        let legacy_id = if entry.legacy_id.as_ref() == Some(&candidate.info.id) {
+            Some(std::mem::replace(&mut candidate.info.id, entry.id.clone()))
+        } else {
+            None
         };
         ensure!(
             candidate.info.id == entry.id && candidate.info.version == entry.version,
@@ -268,12 +297,14 @@ pub async fn restore(
             }
             ensure!(replace, "{} 已安装且与清单不同，需要 --replace", entry.id);
         }
-        pending.push((candidate, actual_origin, previous));
+        pending.push((
+            candidate,
+            actual_origin,
+            install::Publish::Restore(previous, legacy_id),
+        ));
     }
-    for (candidate, origin, previous) in pending {
-        let id = candidate
-            .publish(config, origin, install::Publish::Restore(previous))
-            .await?;
+    for (candidate, origin, mode) in pending {
+        let id = candidate.publish(config, origin, mode).await?;
         println!("已恢复 {id}");
     }
     Ok(())

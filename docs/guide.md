@@ -7,7 +7,7 @@ title: 开发第一个 dm 插件
 
 `dm` 管理独立的 Rust 可执行文件。插件自己处理业务参数、读取配置并连接数据库。管理器通过一个离线参数 `--dameng-plugin-info` 读取插件身份。全新安装的插件列表为空，只有安装成功的程序才会出现在列表中。
 
-本教程编写一个统计达梦日志行数的插件，最后用 `dm show dm-log-lines` 验证安装。
+本教程编写一个统计达梦日志行数的插件，最后用 `dm show @example/log-lines` 验证安装。
 
 ## 1. 准备工具
 
@@ -38,7 +38,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if first == "--dameng-plugin-info" {
         println!(
             r#"api_version = 1
-id = "dm-log-lines"
+id = "@example/log-lines"
 name = "日志行数"
 description = "统计一个 UTF-8 达梦日志文件的行数"
 version = "{}""#,
@@ -62,17 +62,19 @@ version = "{}""#,
 
 ### 协议 v1 的五个必填字段
 
-成功时将一份 UTF-8 TOML 文档或 JSON 对象写到标准输出并返回退出码 0。字段位于顶层。把诊断和日志写入标准错误，以便管理器解析标准输出。
+成功时输出一份 UTF-8 TOML 文档或 JSON 对象到标准输出并返回退出码 0。管理器接受两种格式，字段名相同。字段位于顶层。把诊断和日志写入标准错误，以便管理器解析标准输出。
 
 | 字段 | TOML 类型 | 作者需要提供的值 |
 | --- | --- | --- |
 | `api_version` | 整数 | 协议版本，当前填 `1`。 |
-| `id` | 字符串 | 全局安装标识，匹配 `^[a-z0-9][a-z0-9_-]*$`。发布新版时沿用原 ID。 |
+| `id` | 字符串 | 全局安装标识，使用 `@作者名/插件名`。两段分别匹配 `^[a-z0-9][a-z0-9_-]*$`。发布新版时沿用原 ID。 |
 | `name` | 字符串 | 插件在列表中的名称，支持中文。 |
 | `description` | 字符串 | 一句话说明插件的业务用途。 |
 | `version` | 字符串 | 插件发布版本，建议采用 Cargo 包版本，例如 `"0.1.0"`。本地文件升级按语义化版本比较。 |
 
 `name`、`description`、`version` 必须含有非空白字符，且不能含换行符或制表符等控制字符。管理器会把程序复制到自己的目录，因此元数据入口应能从任意工作目录执行。
+
+可选顶层字段 `command` 指定执行命令名。例如，`id = "@example/log-lines"` 配合 `command = "count-lines"`，安装后通过 `dm count-lines sample.log` 调用。省略 `command` 时使用 `dm log-lines sample.log`。命令名以 ASCII 字母或数字开头，后续也可以使用 `.`、`_`、`-` 和 `+`。
 
 ### 声明配置和生命周期钩子
 
@@ -80,7 +82,7 @@ version = "{}""#,
 
 ```toml
 api_version = 1
-id = "dm-log-lines"
+id = "@example/log-lines"
 name = "日志行数"
 description = "统计达梦日志文件行数"
 version = "0.1.0"
@@ -91,7 +93,7 @@ description = "读取日志文件时使用的编码"
 default = "UTF-8"
 ```
 
-`hooks` 和 `config` 均可省略。`dm show dm-log-lines --format json` 将同一份插件详情输出为 JSON，默认输出 TOML。详情展示声明的配置项，每项包含必填的 `description` 和可选的 TOML 默认值 `default`。插件负责读取用户配置、应用默认值和校验实际值。声明会出现在插件详情中，请只填写可公开的说明和默认值。
+`hooks` 和 `config` 均可省略。`dm show @example/log-lines --format json` 将同一份插件详情输出为 JSON，默认输出 TOML。详情展示声明的配置项，每项包含必填的 `description` 和可选的 TOML 默认值 `default`。插件负责读取用户配置、应用默认值和校验实际值。声明会出现在插件详情中，请只填写可公开的说明和默认值。
 
 | 操作 | 提交前 | 提交后 | 执行程序 |
 | --- | --- | --- | --- |
@@ -138,10 +140,10 @@ printf '数据库启动\n监听就绪\n' > sample.log
 plugin_home=$(mktemp -d)
 dm --home "$plugin_home" install "$plugin"
 dm --home "$plugin_home" list
-dm --home "$plugin_home" show dm-log-lines
+dm --home "$plugin_home" show @example/log-lines
 ```
 
-列表中应只有 `dm-log-lines`，来源为 `file`。`show` 应显示上述五个字段和本地来源路径。缺少字段、元数据混入日志或程序退出码非零时，安装会失败。
+列表中应只有 `@example/log-lines`，来源为 `file`。`show` 应显示上述五个字段和本地来源路径。缺少字段、元数据混入日志或程序退出码非零时，安装会失败。
 
 ## 4. 验证下一版可以升级
 
@@ -150,10 +152,10 @@ dm --home "$plugin_home" show dm-log-lines
 ```sh
 cargo build --release
 dm --home "$plugin_home" update
-dm --home "$plugin_home" upgrade --dry-run dm-log-lines
-dm --home "$plugin_home" upgrade dm-log-lines
-dm --home "$plugin_home" show dm-log-lines
-dm --home "$plugin_home" remove dm-log-lines
+dm --home "$plugin_home" upgrade --dry-run @example/log-lines
+dm --home "$plugin_home" upgrade @example/log-lines
+dm --home "$plugin_home" show @example/log-lines
+dm --home "$plugin_home" remove @example/log-lines
 ```
 
 预览应显示 `0.1.0 → 0.1.1`，实际升级后 `show` 应显示 `0.1.1`。卸载后再次执行 `list`，插件列表应为空。
