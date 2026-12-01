@@ -13,7 +13,7 @@ title: dm 命令与参数
 | `dm <插件名> [参数...]` | 运行已安装的插件。优先匹配完整 ID，再匹配带 `dm-` 前缀的 ID。例如 `dm upgrade-remind --help`。 |
 | `dm run <ID> [参数...]` | 按完整 ID 调用，可用于与内置命令重名的插件。 |
 | `dm list` | 列出已安装的插件，显示 ID、来源类别、版本、名称及说明。 |
-| `dm show <ID>` | 输出指定插件的 TOML 元数据。其中包含安装来源 `source`。 |
+| `dm show <ID>` | 输出插件元数据和来源。默认输出 TOML，加 `--format json` 可读取 JSON。 |
 | `dm install <FILE> [--replace]` | 复制当前平台的插件可执行文件，调用其元数据入口，并以插件返回的 ID 登记。 |
 | `dm install --github <OWNER/REPO> [--rev COMMIT] [--package PACKAGE] [--bin BIN] [--replace]` | 通过 Cargo 从 GitHub 编译并安装一个插件。 |
 | `dm install --release OWNER/REPO [--replace]` | 从公开仓库最新 Release 安装当前平台的插件，使用系统 curl。|
@@ -71,6 +71,6 @@ dm remove log-levels
 | 已安装同一 ID | 常规升级使用 `update` 和 `upgrade`。主动更换文件、来源或固定提交时使用 `install ... --replace`。 |
 | 提示需要一个插件程序 | 用 `--package`、`--bin` 选择 Cargo 构建目标。管理器显示的插件 ID 以程序返回的元数据为准。 |
 | 本地来源文件消失 | 把新版程序放回原路径，或用 `install 新路径 --replace` 登记新的来源。 |
-| 安装时提示元数据无效 | 直接执行 `./插件 --dameng-plugin-info`，核对退出码、UTF-8 TOML 和五个字段。 |
+| 安装时提示元数据无效 | 直接执行 `./插件 --dameng-plugin-info`，核对退出码、UTF-8 编码、TOML 或 JSON 语法及五个必填字段。 |
 
 插件名后面的参数和标准输入、标准输出、标准错误直接传给插件，退出状态由插件决定。管理器的 `--home`、`--log-level` 应放在插件名之前。安装及更新时，每次插件元数据探测限时 5 秒。批量更新遇到超时会报告插件 ID 并继续处理其他插件。替换恢复的插件会清空旧索引，下次更新时按恢复后的来源检查。

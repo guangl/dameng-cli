@@ -7,6 +7,7 @@ use anyhow::{Context, Result, ensure};
 
 use crate::catalog::{Catalog, GitBuild, Installed, PluginInfo, Source};
 use crate::config::Config;
+use crate::hooks::{self, Hook};
 use tempfile::TempPath;
 
 pub fn github_url(repo: &str) -> Result<String> {
@@ -100,8 +101,12 @@ async fn read_info(path: &Path) -> Result<PluginInfo> {
         output.status,
         String::from_utf8_lossy(&output.stderr).trim()
     );
-    let info: PluginInfo =
-        toml::from_str(std::str::from_utf8(&output.stdout)?).context("无效的插件元数据")?;
+    let document = std::str::from_utf8(&output.stdout).context("插件元数据需要 UTF-8")?;
+    let info: PluginInfo = if document.trim_start().starts_with('{') {
+        serde_json::from_str(document).context("无效的插件元数据（JSON）")?
+    } else {
+        toml::from_str(document).context("无效的插件元数据（TOML）")?
+    };
     info.validate()?;
     Ok(info)
 }
@@ -170,18 +175,9 @@ impl Candidate {
     }
 
     pub async fn publish(self, config: &Config, origin: Source, mode: Publish) -> Result<String> {
-        let config = config.clone();
-        blocking(move || self.publish_sync(&config, origin, mode)).await
-    }
-
-    fn publish_sync(self, config: &Config, origin: Source, mode: Publish) -> Result<String> {
-        let Self {
-            path: candidate,
-            info,
-        } = self;
-        let id = info.id.clone();
-        let db = Catalog::open(&config.data)?;
-        let old = db.installed(&id)?;
+        let id = self.info.id.clone();
+        let _lock = hooks::lock(&config.data, &id)?;
+        let old = Catalog::lookup(&config.data, &id).await?;
         let (replace, previous) = match &mode {
             Publish::Install { replace } => (*replace, None),
             Publish::Upgrade(old) => (true, Some(old)),
@@ -199,40 +195,66 @@ impl Candidate {
             replace || old.is_none(),
             "{id} 已安装，更新请使用 --replace"
         );
-        let installed = Installed {
-            info,
-            origin,
-            index: match mode {
-                Publish::Upgrade(_) => old.as_ref().and_then(|p| p.index.clone()),
-                _ => None,
-            },
-            executable: candidate.file_name().unwrap().to_str().unwrap().into(),
+        let (pre, post) = if old.is_some() {
+            (Hook::PreUpgrade, Hook::PostUpgrade)
+        } else {
+            (Hook::PreInstall, Hook::PostInstall)
         };
-        let published = candidate.keep()?;
-        if let Err(err) = installed.write(&db.conn) {
-            discard(published);
-            return Err(err);
+        let previous_version = old.as_ref().map(|p| p.info.version.as_str());
+        hooks::run(config, &self.path, &self.info, pre, previous_version).await?;
+
+        let source_kind = origin.kind();
+        let keep_index = matches!(mode, Publish::Upgrade(_));
+        let mut installed = Installed {
+            info: self.info,
+            origin,
+            index: None,
+            executable: self.path.file_name().unwrap().to_str().unwrap().into(),
+        };
+        let data = config.data.clone();
+        let (published, info) = blocking(move || {
+            let db = Catalog::open(&data)?;
+            if keep_index {
+                installed.index = db.installed(&installed.info.id)?.and_then(|p| p.index);
+            }
+            let published = self.path.keep()?;
+            if let Err(err) = installed.write(&db.conn) {
+                discard(published);
+                return Err(err);
+            }
+            Ok((published, installed.info))
+        })
+        .await?;
+        if let Some(old) = &old {
+            discard(config.plugins.join(&old.executable));
         }
-        if let Some(old) = old {
-            discard(config.plugins.join(old.executable));
-        }
-        log::info!(
-            "已安装 {id} version={} source={}",
-            installed.info.version,
-            installed.origin.kind()
-        );
+        log::info!("已安装 {id} version={} source={source_kind}", info.version);
+        hooks::run(config, &published, &info, post, previous_version)
+            .await
+            .with_context(|| format!("{id} {} 已安装，后置钩子未完成", info.version))?;
         Ok(id)
     }
 }
 
-pub fn remove(config: &Config, id: &str) -> Result<()> {
-    let db = Catalog::open(&config.data)?;
-    let old = db
-        .installed(id)?
+pub async fn remove(config: &Config, id: &str) -> Result<()> {
+    let _lock = hooks::lock(&config.data, id)?;
+    let old = Catalog::lookup(&config.data, id)
+        .await?
         .with_context(|| format!("找不到插件 {id}"))?;
-    db.conn.execute("DELETE FROM plugins WHERE id=?", [id])?;
-    discard(config.plugins.join(old.executable));
-    Ok(())
+    let path = config.plugins.join(&old.executable);
+    hooks::run(config, &path, &old.info, Hook::PreRemove, None).await?;
+    let data = config.data.clone();
+    let key = id.to_owned();
+    blocking(move || {
+        Catalog::open(&data)?
+            .conn
+            .execute("DELETE FROM plugins WHERE id=?", [key])?;
+        Ok(())
+    })
+    .await?;
+    let result = hooks::run(config, &path, &old.info, Hook::PostRemove, None).await;
+    discard(path);
+    result.with_context(|| format!("{id} 已移除，后置钩子未完成"))
 }
 
 fn discard(path: PathBuf) {

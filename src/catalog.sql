@@ -12,6 +12,7 @@ CREATE TABLE plugins (
     source VARCHAR NOT NULL,
     executable VARCHAR NOT NULL,
     release_tag VARCHAR,
+    capabilities VARCHAR DEFAULT '' NOT NULL,
     revision VARCHAR,
     package VARCHAR,
     bin VARCHAR,

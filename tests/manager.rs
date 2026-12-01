@@ -565,3 +565,158 @@ fn empty_catalog_and_v1_migration_keep_only_installed_plugins() {
         100
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn lifecycle_hooks_follow_catalog_commits() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let link_manager = |home: &Path| {
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_dm"), home.join("dm")).unwrap();
+    };
+    link_manager(dir);
+    let source = dir.join("plugin");
+    let set_version = |version: &str| {
+        fs::write(&source, r#"#!/bin/sh
+set -eu
+if [ "$1" = --dameng-plugin-info ]; then
+    cat <<'INFO'
+api_version = 1
+id = "sample"
+name = "sample"
+description = "sample hooks"
+version = "@VERSION@"
+hooks = ["pre_install","post_install","pre_upgrade","post_upgrade","pre_remove","post_remove"]
+[config.encoding]
+description = "file encoding"
+default = "UTF-8"
+INFO
+    exit
+fi
+[ "$1" = --dameng-plugin-hook ]
+[ "$DM_PLUGIN_ID" = sample ]
+[ "$DM_PLUGIN_VERSION" = @VERSION@ ]
+[ "$DM_PLUGIN_DATA_DIR" = "$DAMENG_CLI_HOME/sample" ]
+dm="$DAMENG_CLI_HOME/dm"
+case "$2" in
+    pre_install|post_remove) if "$dm" show sample --path 2>/dev/null; then exit 8; fi ;;
+    pre_upgrade) [ "$("$dm" show sample --path)" != "$0" ] ;;
+    post_install|post_upgrade|pre_remove) [ "$("$dm" show sample --path)" = "$0" ] ;;
+esac
+printf '%s %s %s\n' "$2" "$DM_PLUGIN_VERSION" "${DM_PLUGIN_PREVIOUS_VERSION:-none}" >> "$DAMENG_CLI_HOME/events"
+[ ! -f "$DAMENG_CLI_HOME/fail-$2" ]
+"#.replace("@VERSION@", version)).unwrap();
+    };
+    let events = || fs::read_to_string(dir.join("events")).unwrap();
+    let fail = |hook: &str| dir.join(format!("fail-{hook}"));
+
+    set_version("1");
+    fs::write(fail("pre_install"), "").unwrap();
+    call(dir, &["install", "plugin"], false);
+    call(dir, &["show", "sample"], false);
+    fs::remove_file(fail("pre_install")).unwrap();
+    call(dir, &["install", "plugin"], true);
+    let shown: toml::Table = toml::from_str(&call(dir, &["show", "sample"], true)).unwrap();
+    assert_eq!(
+        shown["config"]["encoding"]["default"].as_str(),
+        Some("UTF-8")
+    );
+    assert!(shown["source"].is_str());
+    call(dir, &["install", "plugin"], false);
+    set_version("2");
+    call(dir, &["update"], true);
+    call(dir, &["upgrade", "--dry-run"], true);
+    assert_eq!(
+        events(),
+        "pre_install 1 none\npre_install 1 none\npost_install 1 none\n"
+    );
+    fs::write(fail("pre_upgrade"), "").unwrap();
+    call(dir, &["install", "--replace", "plugin"], false);
+    assert!(call(dir, &["list"], true).contains("sample\tfile\t1"));
+    fs::remove_file(fail("pre_upgrade")).unwrap();
+    fs::write(fail("post_upgrade"), "").unwrap();
+    assert!(call(dir, &["upgrade"], false).contains("2 已安装"));
+    assert!(call(dir, &["list"], true).contains("sample\tfile\t2"));
+    assert!(events().ends_with("pre_upgrade 2 1\npre_upgrade 2 1\npost_upgrade 2 1\n"));
+
+    call(dir, &["export", "--bundle", "kit"], true);
+    let airgap = dir.join("airgap");
+    fs::create_dir(&airgap).unwrap();
+    link_manager(&airgap);
+    let kit = dir.join("kit");
+    for _ in 0..2 {
+        call(
+            &airgap,
+            &["install", "--offline", kit.to_str().unwrap()],
+            true,
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(airgap.join("events")).unwrap(),
+        "pre_install 2 none\npost_install 2 none\n"
+    );
+
+    fs::write(fail("pre_remove"), "").unwrap();
+    call(dir, &["remove", "sample"], false);
+    call(dir, &["show", "sample", "--path"], true);
+    fs::remove_file(fail("pre_remove")).unwrap();
+    fs::write(fail("post_remove"), "").unwrap();
+    assert!(call(dir, &["remove", "sample"], false).contains("已移除"));
+    call(dir, &["show", "sample"], false);
+    assert_eq!(fs::read_dir(dir.join("bin")).unwrap().count(), 0);
+    assert!(events().ends_with("pre_remove 2 none\npre_remove 2 none\npost_remove 2 none\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn json_plugin_metadata_round_trips_through_show() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path();
+    let info = serde_json::json!({
+        "api_version": 1, "id": "sample", "version": "1.0",
+        "name": "示例", "description": "format test",
+        "hooks": ["pre_remove"],
+        "config": {"enabled": {"description": "开关", "default": true}}
+    });
+    let script = dir.join("plugin");
+    fs::write(&script, format!("#!/bin/sh\n[ \"$#\" = 1 ] && [ \"$1\" = --dameng-plugin-info ] || exit 9\nprintf '%s\\n' '{info}'\n")).unwrap();
+    call(dir, &["install", "plugin"], true);
+    let result = call(dir, &["show", "sample", "--format", "json"], true);
+    let mut actual: serde_json::Value = serde_json::from_str(&result).unwrap();
+    assert!(actual.as_object_mut().unwrap().remove("source").is_some());
+    assert_eq!(actual, info);
+    let toml: toml::Table =
+        toml::from_str(&call(dir, &["show", "sample", "--format", "toml"], true)).unwrap();
+    assert_eq!(toml["config"]["enabled"]["default"].as_bool(), Some(true));
+    call(dir, &["show", "sample", "--format", "csv"], false);
+    call(
+        dir,
+        &["show", "sample", "--path", "--format", "json"],
+        false,
+    );
+}
+
+#[test]
+fn newer_catalog_version_is_reported_and_preserved() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    call(dir, &["list"], true);
+    let file = dir.join("plugins.duckdb");
+    let version = u32::MAX;
+    duckdb::Connection::open(&file)
+        .unwrap()
+        .execute("UPDATE dm_catalog_meta SET schema_version=?", [version])
+        .unwrap();
+    let error = call(dir, &["list"], false);
+    assert!(
+        error.contains(&format!("不支持插件数据库结构版本 {version}")),
+        "{error}"
+    );
+    let saved: u32 = duckdb::Connection::open(&file)
+        .unwrap()
+        .query_row("SELECT schema_version FROM dm_catalog_meta", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(saved, version);
+}

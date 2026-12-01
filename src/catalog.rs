@@ -1,4 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::hooks::Hook;
 use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::path::Path;
@@ -14,6 +16,23 @@ pub struct PluginInfo {
     pub name: String,
     pub description: String,
     pub version: String,
+    #[serde(flatten)]
+    pub capabilities: Capabilities,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Capabilities {
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub hooks: BTreeSet<Hook>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub config: BTreeMap<String, ConfigItem>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ConfigItem {
+    pub description: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<toml::Value>,
 }
 
 impl PluginInfo {
@@ -93,11 +112,11 @@ pub struct Installed {
     pub index: Option<SourceIndex>,
 }
 
-const SCHEMA_VERSION: u32 = 3;
+const SCHEMA_VERSION: u32 = 4;
 pub const DATABASE: &str = "plugins.duckdb";
-const INFO: &str = "id, api_version, name, description, version";
-const INSTALLED: &str = "id, api_version, name, description, version, source, executable,
-                         revision, package, bin, checked_at, latest, release_tag";
+const INFO: &str = "id, api_version, name, description, version, capabilities";
+const SOURCE_COLUMNS: &str =
+    "source, executable, revision, package, bin, checked_at, latest, release_tag";
 
 pub struct Catalog {
     // Drop the database handle before releasing the cross-process lock.
@@ -112,33 +131,36 @@ fn info_row(r: &Row<'_>) -> duckdb::Result<PluginInfo> {
         name: r.get(2)?,
         description: r.get(3)?,
         version: r.get(4)?,
+        capabilities: toml::from_str(&r.get::<_, String>(5)?).map_err(|err| {
+            duckdb::Error::FromSqlConversionFailure(5, duckdb::types::Type::Text, Box::new(err))
+        })?,
     })
 }
 
 fn installed_row(r: &Row<'_>) -> duckdb::Result<Installed> {
-    let build = match r.get::<_, Option<String>>(7)? {
+    let build = match r.get::<_, Option<String>>(8)? {
         Some(revision) => Some(GitBuild {
             revision,
-            package: r.get(8)?,
-            bin: r.get(9)?,
+            package: r.get(9)?,
+            bin: r.get(10)?,
         }),
         None => None,
     };
-    let index = match r.get::<_, Option<u64>>(10)? {
+    let index = match r.get::<_, Option<u64>>(11)? {
         Some(checked_at) => Some(SourceIndex {
             checked_at,
-            latest: r.get(11)?,
+            latest: r.get(12)?,
         }),
         None => None,
     };
     Ok(Installed {
         info: info_row(r)?,
         origin: Source {
-            source: r.get(5)?,
+            source: r.get(6)?,
             build,
-            release_tag: r.get(12)?,
+            release_tag: r.get(13)?,
         },
-        executable: r.get(6)?,
+        executable: r.get(7)?,
         index,
     })
 }
@@ -163,11 +185,11 @@ impl Installed {
         let build = self.origin.build.as_ref();
         let index = self.index.as_ref();
         conn.prepare_cached("INSERT OR REPLACE INTO plugins
-            (id,api_version,name,description,version,origin,source,executable,revision,package,bin,checked_at,latest,release_tag)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(params![info.id,info.api_version,info.name,
+            (id,api_version,name,description,version,origin,source,executable,revision,package,bin,checked_at,latest,release_tag,capabilities)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(params![info.id,info.api_version,info.name,
             info.description,info.version,self.origin.kind(),self.origin.source,self.executable,
             build.map(|b| &b.revision),build.and_then(|b| b.package.as_ref()),build.and_then(|b| b.bin.as_ref()),
-            index.map(|i| i.checked_at),index.map(|i| &i.latest),&self.origin.release_tag])?;
+            index.map(|i| i.checked_at),index.map(|i| &i.latest),&self.origin.release_tag,toml::to_string(&info.capabilities)?])?;
         Ok(())
     }
 }
@@ -238,7 +260,7 @@ impl Catalog {
         let mut db = Self::connect(dir, false)?;
         match db.schema_version()? {
             Some(SCHEMA_VERSION) => {}
-            Some(1 | 2) => db.initialize(dir, true)?,
+            Some(1..=3) => db.initialize(dir, true)?,
             None => db.initialize(dir, false)?,
             Some(version) => anyhow::bail!("不支持插件数据库结构版本 {version}"),
         }
@@ -287,7 +309,7 @@ impl Catalog {
         let mut q = self
             .conn
             .prepare(&format!("SELECT {INFO},origin FROM plugins ORDER BY id"))?;
-        Ok(q.query_map([], |r| Ok((info_row(r)?, r.get(5)?)))?
+        Ok(q.query_map([], |r| Ok((info_row(r)?, r.get(6)?)))?
             .collect::<duckdb::Result<_>>()?)
     }
 
@@ -295,7 +317,7 @@ impl Catalog {
         let plugin = self
             .conn
             .query_row(
-                &format!("SELECT {INSTALLED} FROM plugins WHERE id=?"),
+                &format!("SELECT {INFO},{SOURCE_COLUMNS} FROM plugins WHERE id=?"),
                 [id],
                 installed_row,
             )
@@ -307,9 +329,9 @@ impl Catalog {
     }
 
     pub fn all_installed(&self) -> Result<Vec<Installed>> {
-        let mut q = self
-            .conn
-            .prepare(&format!("SELECT {INSTALLED} FROM plugins ORDER BY id"))?;
+        let mut q = self.conn.prepare(&format!(
+            "SELECT {INFO},{SOURCE_COLUMNS} FROM plugins ORDER BY id"
+        ))?;
         let rows = q
             .query_map([], installed_row)?
             .collect::<duckdb::Result<Vec<_>>>()?;

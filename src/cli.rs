@@ -48,6 +48,9 @@ pub enum Action {
         /// 仅输出当前已安装自定义插件的可执行文件路径
         #[arg(long)]
         path: bool,
+        /// 插件详情的输出格式
+        #[arg(long, value_enum, default_value = "toml", conflicts_with = "path")]
+        format: InfoFormat,
     },
     /// 安装本地可执行文件，或从 GitHub 编译安装
     #[command(group(clap::ArgGroup::new("input").required(true).args(["file","github","release","offline"])))]
@@ -119,6 +122,12 @@ pub enum Action {
     },
     /// 卸载自定义插件
     Remove { id: String },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum InfoFormat {
+    Toml,
+    Json,
 }
 
 #[derive(Clone, Copy, ValueEnum)]

@@ -41,6 +41,7 @@ impl Default for LogSettings {
 #[derive(Clone)]
 pub struct Config {
     pub path: PathBuf,
+    pub legacy_home: Option<PathBuf>,
     pub plugins: PathBuf,
     pub data: PathBuf,
     pub log_path: PathBuf,
@@ -167,6 +168,7 @@ impl Config {
             None => xdg("XDG_STATE_HOME", ".local/state")?.join("dm-cli/dm-cli.log"),
         };
         Ok(Self {
+            legacy_home: legacy.then_some(directory),
             path,
             plugins,
             data,

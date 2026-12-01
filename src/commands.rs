@@ -1,5 +1,5 @@
 use crate::catalog::{self, Catalog, GitBuild, Source};
-use crate::cli::{Action, ConfigPath};
+use crate::cli::{Action, ConfigPath, InfoFormat};
 use crate::config::Config;
 use crate::{blocking, dispatch, install, release, transfer, updates};
 use anyhow::{Context, Result, ensure};
@@ -110,13 +110,9 @@ pub async fn execute(
             println!("已安装 {id}");
         }
         Action::Remove { id } => {
-            blocking(move || {
-                install::remove(&config, &id)?;
-                log::info!("已移除 {id}");
-                println!("已移除 {id}");
-                Ok(())
-            })
-            .await?;
+            install::remove(&config, &id).await?;
+            log::info!("已移除 {id}");
+            println!("已移除 {id}");
         }
         Action::List => {
             let items = blocking(move || Catalog::read(&config.data)?.list()).await?;
@@ -128,7 +124,7 @@ pub async fn execute(
                 );
             }
         }
-        Action::Show { id, path: true } => {
+        Action::Show { id, path: true, .. } => {
             let path = blocking(move || {
                 let db = Catalog::read(&config.data)?;
                 let installed = db
@@ -145,14 +141,22 @@ pub async fn execute(
             .await?;
             println!("{}", path.display());
         }
-        Action::Show { id, path: false } => {
+        Action::Show {
+            id,
+            path: false,
+            format,
+        } => {
             let plugin = Catalog::lookup(&config.data, &id)
                 .await?
                 .with_context(|| format!("找不到插件 {id}"))?;
-            print!("{}", toml::to_string_pretty(&plugin.info)?);
-            println!("source = {}", toml::Value::String(plugin.origin.source));
+            let mut info = toml::Table::try_from(&plugin.info)?;
+            info.insert("source".into(), plugin.origin.source.into());
             if let Some(tag) = plugin.origin.release_tag {
-                println!("release_tag = {}", toml::Value::String(tag));
+                info.insert("release_tag".into(), tag.into());
+            }
+            match format {
+                InfoFormat::Toml => print!("{}", toml::to_string_pretty(&info)?),
+                InfoFormat::Json => println!("{}", serde_json::to_string_pretty(&info)?),
             }
         }
     }

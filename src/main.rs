@@ -3,6 +3,7 @@ mod cli;
 mod commands;
 mod config;
 mod dispatch;
+mod hooks;
 mod install;
 mod logging;
 mod release;

@@ -62,7 +62,7 @@ version = "{}""#,
 
 ### 协议 v1 的五个必填字段
 
-成功时将一份 UTF-8 TOML 文档写到标准输出并返回退出码 0。字段位于顶层。把诊断和日志写入标准错误，以便管理器解析标准输出。
+成功时将一份 UTF-8 TOML 文档或 JSON 对象写到标准输出并返回退出码 0。字段位于顶层。把诊断和日志写入标准错误，以便管理器解析标准输出。
 
 | 字段 | TOML 类型 | 作者需要提供的值 |
 | --- | --- | --- |
@@ -73,6 +73,51 @@ version = "{}""#,
 | `version` | 字符串 | 插件发布版本，建议采用 Cargo 包版本，例如 `"0.1.0"`。本地文件升级按语义化版本比较。 |
 
 `name`、`description`、`version` 必须含有非空白字符，且不能含换行符或制表符等控制字符。管理器会把程序复制到自己的目录，因此元数据入口应能从任意工作目录执行。
+
+### 声明配置和生命周期钩子
+
+插件可以在工程根目录维护一份 `dm-plugin.toml`，在元数据分支用 `print!("{}", include_str!("../dm-plugin.toml"))` 返回完整内容。这样每个版本的声明随程序一起发布，本地、Release 和离线安装使用相同协议。也可以用代码直接输出 TOML 或 JSON。以下是一份完整声明：
+
+```toml
+api_version = 1
+id = "dm-log-lines"
+name = "日志行数"
+description = "统计达梦日志文件行数"
+version = "0.1.0"
+hooks = ["pre_install", "post_install"]
+
+[config.encoding]
+description = "读取日志文件时使用的编码"
+default = "UTF-8"
+```
+
+`hooks` 和 `config` 均可省略。`dm show dm-log-lines --format json` 将同一份插件详情输出为 JSON，默认输出 TOML。详情展示声明的配置项，每项包含必填的 `description` 和可选的 TOML 默认值 `default`。插件负责读取用户配置、应用默认值和校验实际值。声明会出现在插件详情中，请只填写可公开的说明和默认值。
+
+| 操作 | 提交前 | 提交后 | 执行程序 |
+| --- | --- | --- | --- |
+| 首次安装或恢复 | `pre_install` | `post_install` | 待安装的版本 |
+| 升级、覆盖安装或恢复时替换 | `pre_upgrade` | `post_upgrade` | 新版本 |
+| 移除 | `pre_remove` | `post_remove` | 被移除的版本 |
+
+管理器只调用已声明的钩子，直接执行 `插件程序 --dameng-plugin-hook <钩子名>`。在插件的参数解析中处理此入口，例如接在上例的元数据分支之后：
+
+```rust
+if first == "--dameng-plugin-hook" {
+    match args.next().and_then(|arg| arg.into_string().ok()).as_deref() {
+        Some("pre_install") => { /* 检查插件运行所需条件 */ }
+        Some("post_install") => {
+            let dir = env::var_os("DM_PLUGIN_DATA_DIR").ok_or("缺少插件数据目录")?;
+            std::fs::create_dir_all(dir)?;
+        }
+        _ => return Err("未知钩子".into()),
+    }
+    return Ok(());
+}
+```
+
+钩子进程可读取 `DM_PLUGIN_ID`、`DM_PLUGIN_VERSION` 和 `DM_PLUGIN_DATA_DIR`（插件专属目录，由插件按需创建）。升级时另有 `DM_PLUGIN_PREVIOUS_VERSION`。钩子可以运行 `dm show` 或 `dm config`。同一插件的安装、升级和移除互斥。更新索引、升级预览和重复恢复相同内容均跳过钩子。
+
+每个钩子限时 60 秒，非零退出或超时会使本次命令报错。前置钩子失败时保留原安装状态。后置钩子运行时目录变更已经提交，报错会明确显示已安装或已移除。钩子自身写入的数据由插件管理，初始化和迁移逻辑应可安全重试。安装只复制可执行文件，钩子所需资源也应随程序提供。
 
 ## 3. 验证业务行为和安装结果
 
