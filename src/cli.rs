@@ -135,6 +135,10 @@ pub enum Action {
         #[arg(short = 'n', long)]
         dry_run: bool,
     },
+    /// 回退到上一次替换前的插件程序和来源
+    ///
+    /// 保留当前本地执行名。回退只切换程序，插件数据需要按插件说明恢复。
+    Rollback { id: String },
     /// 显示配置文件、插件目录、数据目录和日志位置
     Config {
         /// 仅输出指定路径

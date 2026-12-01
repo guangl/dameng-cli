@@ -244,7 +244,7 @@ fn migrates_v2_rows_and_their_update_state() {
     assert!(run(dir, dir, dir, &["list"], true).contains("@test/sample\tgithub\t1"));
     let db = duckdb::Connection::open(&filename).unwrap();
     let ok: bool = db.query_row("SELECT release_tag IS NULL AND revision='prev' AND package='pkg' AND bin='bin'
-        AND checked_at=123 AND latest='next' AND (SELECT schema_version FROM dm_catalog_meta)=8 FROM plugins",
+        AND checked_at=123 AND latest='next' AND (SELECT schema_version FROM dm_catalog_meta)=9 FROM plugins",
         [], |r| r.get(0)).unwrap();
     assert!(ok);
 }
@@ -411,7 +411,7 @@ fn every_dispatch_rejects_collisions_even_with_an_old_preference() {
     }
     {
         let db = duckdb::Connection::open(dir.join("plugins.duckdb")).unwrap();
-        db.execute_batch("CREATE TABLE command_preferences(command VARCHAR PRIMARY KEY, plugin_id VARCHAR NOT NULL);
+        db.execute_batch("DROP TABLE previous_plugins; CREATE TABLE command_preferences(command VARCHAR PRIMARY KEY, plugin_id VARCHAR NOT NULL);
             INSERT INTO command_preferences VALUES ('scan','@alice/tool'); UPDATE dm_catalog_meta SET schema_version=7").unwrap();
     }
     for _ in 0..2 {
@@ -458,7 +458,7 @@ fn local_renames_survive_upgrades_and_resolve_collisions() {
     // Reopen a v6 catalog with an existing preference.
     {
         let db = duckdb::Connection::open(dir.join("plugins.duckdb")).unwrap();
-        db.execute_batch("ALTER TABLE plugins DROP COLUMN local_command; CREATE TABLE command_preferences(command VARCHAR PRIMARY KEY, plugin_id VARCHAR NOT NULL); INSERT INTO command_preferences VALUES ('scan','@alice/tool'); UPDATE dm_catalog_meta SET schema_version=6").unwrap();
+        db.execute_batch("ALTER TABLE plugins DROP COLUMN local_command; DROP TABLE previous_plugins; CREATE TABLE command_preferences(command VARCHAR PRIMARY KEY, plugin_id VARCHAR NOT NULL); INSERT INTO command_preferences VALUES ('scan','@alice/tool'); UPDATE dm_catalog_meta SET schema_version=6").unwrap();
     }
     assert!(call(&["scan", "--dameng-plugin-info"], true).contains(alice));
     for name in ["scan", "help", "up", "install", "../bad"] {
@@ -1096,4 +1096,99 @@ fn target_bundle_downloads_checked_assets_and_defers_metadata_until_restore() {
         )
         .contains("不是 Release 来源")
     );
+}
+
+#[test]
+fn rollback_restores_previous_program_and_source_once_and_preserves_local_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let id = "@test/restore";
+    let call = |args: &[&str], ok| run(dir, dir, dir, args, ok);
+    let active_path = || std::path::PathBuf::from(call(&["show", id, "--path"], true).trim());
+    let binaries = || fs::read_dir(dir.join("bin")).unwrap().count();
+
+    script(&dir.join("original"), &plugin(id, "1"));
+    call(&["install", "original"], true);
+    assert!(call(&["rollback", id], false).contains("没有可回退"));
+    let v1 = active_path();
+
+    script(&dir.join("original"), &plugin(id, "2"));
+    call(&["upgrade", id], true);
+    let v2 = active_path();
+    assert!(v1.is_file());
+    script(&dir.join("replacement"), &plugin(id, "3"));
+    call(&["install", "--replace", "replacement"], true);
+    assert!(!v1.exists());
+    assert!(v2.is_file());
+    call(&["install", "--replace", "replacement"], true);
+    assert_eq!(binaries(), 2);
+    call(&["rename", id, "usable"], true);
+    let v3 = active_path();
+    let temporarily_missing = dir.join("saved");
+    fs::rename(&v2, &temporarily_missing).unwrap();
+    assert!(call(&["rollback", id], false).contains("上一版程序"));
+    assert_eq!(active_path(), v3);
+    fs::rename(temporarily_missing, &v2).unwrap();
+    fs::remove_file(dir.join("replacement")).unwrap();
+    assert!(call(&["rollback", id], true).contains("3 → 2"));
+    assert_eq!(fs::read_to_string(active_path()).unwrap(), plugin(id, "2"));
+    assert!(!v2.exists());
+    assert!(!v3.exists());
+    assert!(call(&["usable", "--dameng-plugin-info"], true).contains("version = \"2\""));
+    let shown: serde_json::Value =
+        serde_json::from_str(&call(&["show", id, "--format", "json"], true)).unwrap();
+    assert!(shown["source"].as_str().unwrap().ends_with("/original"));
+    assert!(call(&["rollback", id], false).contains("没有可回退"));
+    script(&dir.join("original"), &plugin(id, "4"));
+    assert!(call(&["upgrade", "--dry-run", id], true).contains("2 → 4"));
+    call(&["upgrade", id], true);
+    assert_eq!(binaries(), 2);
+    call(&["remove", id], true);
+    assert_eq!(binaries(), 0);
+    call(&["install", "original"], true);
+    assert!(call(&["rollback", id], false).contains("没有可回退"));
+}
+
+#[test]
+fn migrates_v8_with_no_rollback_until_first_replacement() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let id = "@test/upgrade";
+    let call = |args: &[&str], ok| run(dir, dir, dir, args, ok);
+    script(&dir.join("plugin"), &plugin(id, "1"));
+    call(&["install", "plugin"], true);
+    duckdb::Connection::open(dir.join("plugins.duckdb"))
+        .unwrap()
+        .execute_batch("DROP TABLE previous_plugins; UPDATE dm_catalog_meta SET schema_version=8")
+        .unwrap();
+    assert!(call(&["rollback", id], false).contains("没有可回退"));
+    script(&dir.join("plugin"), &plugin(id, "2"));
+    call(&["upgrade", id], true);
+    call(&["rollback", id], true);
+    assert!(call(&["show", id], true).contains("version = \"1\""));
+}
+
+#[test]
+fn rollback_rejects_an_upgrade_prepared_for_an_earlier_activation() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let id = "@test/reentrant";
+    let call = |args: &[&str], ok| run(dir, dir, dir, args, ok);
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_dm"), dir.join("dm")).unwrap();
+    script(&dir.join("source"), &plugin(id, "1"));
+    call(&["install", "source"], true);
+    script(&dir.join("intermediate"), &plugin(id, "2"));
+    let third_version = plugin(id, "3").replace(
+        "#!/bin/sh",
+        r#"#!/bin/sh
+if [ -f simulate-rollback ]; then
+    dm install intermediate --replace >&2 || exit 1
+    dm rollback @test/reentrant >&2 || exit 1
+fi"#,
+    );
+    script(&dir.join("source"), &third_version);
+    call(&["update"], true);
+    fs::write(dir.join("simulate-rollback"), "").unwrap();
+    assert!(call(&["upgrade", id], false).contains("已被其他进程修改"));
+    assert!(call(&["show", id], true).contains("version = \"1\""));
 }

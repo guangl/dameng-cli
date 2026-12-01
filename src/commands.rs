@@ -149,6 +149,7 @@ pub async fn execute(
                 .await?;
             println!("已安装 {id}");
         }
+        Action::Rollback { id } => blocking(move || install::rollback(&config, &id)).await?,
         Action::Remove { id } => {
             install::remove(&config, &id).await?;
             log::info!("已移除 {id}");

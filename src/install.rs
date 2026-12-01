@@ -133,6 +133,14 @@ pub enum Publish {
     Restore(Option<Installed>, Option<String>),
 }
 
+fn temporary_program(plugins: &Path) -> Result<TempPath> {
+    Ok(tempfile::Builder::new()
+        .prefix("plugin-")
+        .suffix(std::env::consts::EXE_SUFFIX)
+        .tempfile_in(plugins)?
+        .into_temp_path())
+}
+
 pub struct Candidate {
     path: TempPath,
     pub info: PluginInfo,
@@ -149,11 +157,7 @@ impl Candidate {
     ) -> Result<Self> {
         ensure!(path.is_file(), "找不到插件程序 {}", path.display());
         tokio::fs::create_dir_all(plugins).await?;
-        let candidate = tempfile::Builder::new()
-            .prefix("plugin-")
-            .suffix(std::env::consts::EXE_SUFFIX)
-            .tempfile_in(plugins)?
-            .into_temp_path();
+        let candidate = temporary_program(plugins)?;
         tokio::fs::copy(path, &candidate).await?;
         #[cfg(unix)]
         {
@@ -236,6 +240,14 @@ impl Candidate {
         )
         .await?;
 
+        let mut save_current = false;
+        if let Some(old) = &old {
+            let active = config.plugins.join(&old.executable);
+            save_current = active.is_file()
+                && (old.origin != origin
+                    || old.info.version != self.info.version
+                    || !self.same_binary(&active).await?);
+        }
         let source_kind = origin.kind();
         let keep_index = matches!(mode, Publish::Upgrade(_));
         let mut installed = Installed {
@@ -247,8 +259,8 @@ impl Candidate {
             executable: self.path.file_name().unwrap().to_str().unwrap().into(),
         };
         let data = config.data.clone();
-        let (published, info) = blocking(move || {
-            let db = Catalog::open(&data)?;
+        let (published, info, obsolete) = blocking(move || {
+            let mut db = Catalog::open(&data)?;
             if let Some(name) = requested_name {
                 db.check_local_command(&installed.info.id, &name)?;
             }
@@ -256,22 +268,71 @@ impl Candidate {
                 installed.index = db.installed(&installed.info.id)?.and_then(|p| p.index);
             }
             let published = self.path.keep()?;
-            if let Err(err) = installed.write(&db.conn) {
-                discard(published);
-                return Err(err);
+            match db.publish(&installed, save_current) {
+                Ok(obsolete) => Ok((published, installed.info, obsolete)),
+                Err(err) => {
+                    discard(published);
+                    Err(err)
+                }
             }
-            Ok((published, installed.info))
         })
         .await?;
-        if let Some(old) = &old {
+        if let Some(executable) = obsolete {
+            discard(config.plugins.join(executable));
+        }
+        if let Some(old) = old.as_ref().filter(|_| !save_current) {
             discard(config.plugins.join(&old.executable));
         }
         log::info!("已安装 {id} version={} source={source_kind}", info.version);
         hooks::run(config, &published, &info, post, previous_version, data_id)
             .await
-            .with_context(|| format!("{id} {} 已安装，后置钩子未完成", info.version))?;
+            .with_context(|| {
+                let message = format!("{id} {} 已安装，后置钩子未完成", info.version);
+                if save_current {
+                    format!("{message}。可用 dm rollback {id} 恢复上一版程序")
+                } else {
+                    message
+                }
+            })?;
         Ok(id)
     }
+}
+
+pub fn rollback(config: &Config, id: &str) -> Result<()> {
+    let _lock = hooks::lock(&config.data, id)?;
+    let mut db = Catalog::open(&config.data)?;
+    let current = db
+        .installed(id)?
+        .with_context(|| format!("找不到插件 {id}"))?;
+    let tx = db.conn.transaction()?;
+    let mut previous = crate::catalog::take_previous(&tx, id)?
+        .with_context(|| format!("{id} 没有可回退的上一版程序"))?;
+    let path = config.plugins.join(&previous.executable);
+    ensure!(
+        path.is_file(),
+        "找不到 {id} 的上一版程序 {}",
+        path.display()
+    );
+    // Concurrent probes identify an installation by its executable name. Reactivating
+    // the old name would let work started before the upgrade overwrite this rollback.
+    let restored = temporary_program(&config.plugins)?;
+    fs::copy(&path, &restored)?;
+    previous.executable = restored.file_name().unwrap().to_str().unwrap().to_owned();
+    previous.info.local_command = current.info.local_command;
+    previous.index = None;
+    previous.write(&tx)?;
+    let restored = restored.keep()?;
+    if let Err(err) = tx.commit() {
+        discard(restored);
+        return Err(err.into());
+    }
+    discard(path);
+    discard(config.plugins.join(current.executable));
+    println!(
+        "已回退 {id} {} → {}",
+        current.info.version, previous.info.version
+    );
+    Ok(())
 }
 
 pub async fn remove(config: &Config, id: &str) -> Result<()> {
@@ -284,13 +345,10 @@ pub async fn remove(config: &Config, id: &str) -> Result<()> {
     hooks::run(config, &path, &old.info, Hook::PreRemove, None, data_id).await?;
     let data = config.data.clone();
     let key = id.to_owned();
-    blocking(move || {
-        Catalog::open(&data)?
-            .conn
-            .execute("DELETE FROM plugins WHERE id=?", [key])?;
-        Ok(())
-    })
-    .await?;
+    let previous = blocking(move || Catalog::open(&data)?.uninstall(&key)).await?;
+    if let Some(executable) = previous {
+        discard(config.plugins.join(executable));
+    }
     let result = hooks::run(config, &path, &old.info, Hook::PostRemove, None, data_id).await;
     discard(path);
     result.with_context(|| format!("{id} 已移除，后置钩子未完成"))

@@ -95,7 +95,7 @@ fn install_binary_and_manage_lifecycle() {
     call(dir, &["upgrade", "-n"], false);
     call(dir, &["update"], false);
     assert!(call(dir, &["list"], true).contains("@guangl/log-levels\tfile\t2.0"));
-    assert_eq!(fs::read_dir(dir.join("bin")).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(dir.join("bin")).unwrap().count(), 2);
     call(dir, &["remove", "@guangl/log-levels"], true);
     call(dir, &["show", "@guangl/log-levels"], false);
     assert!(
@@ -510,9 +510,10 @@ fn xdg_paths_and_plugin_lifecycle_use_separate_storage() {
     assert!(cmd(&["upgrade", "--dry-run"]).contains("1.0 → 2.0"));
     assert!(original.exists());
     assert!(cmd(&["upgrade"]).contains("已升级"));
-    assert!(!original.exists());
-    let replacement = plugin_file();
-    assert_eq!(installed_path(), replacement);
+    assert!(original.is_file());
+    let replacement = installed_path();
+    assert_eq!(replacement.parent(), Some(plugins.as_path()));
+    assert_ne!(original, replacement);
     assert!(checked(Command::new(&replacement).arg("--dameng-plugin-info")).contains("2.0"));
     assert!(cmd(&["show", "@guangl/log-levels"]).contains("2.0"));
     cmd(&["remove", "@guangl/log-levels"]);
@@ -649,7 +650,9 @@ printf '%s %s %s\n' "$2" "$DM_PLUGIN_VERSION" "${DM_PLUGIN_PREVIOUS_VERSION:-non
     assert!(call(dir, &["list"], true).contains("sample\tfile\t1"));
     fs::remove_file(fail("pre_upgrade")).unwrap();
     fs::write(fail("post_upgrade"), "").unwrap();
-    assert!(call(dir, &["upgrade"], false).contains("2 已安装"));
+    let post_error = call(dir, &["upgrade"], false);
+    assert!(post_error.contains("2 已安装"));
+    assert!(post_error.contains("dm rollback @test/sample"));
     assert!(call(dir, &["list"], true).contains("sample\tfile\t2"));
     assert!(events().ends_with("pre_upgrade 2 1\npre_upgrade 2 1\npost_upgrade 2 1\n"));
 

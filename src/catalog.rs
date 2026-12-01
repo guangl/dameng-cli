@@ -189,7 +189,8 @@ pub struct Installed {
     pub index: Option<SourceIndex>,
 }
 
-const SCHEMA_VERSION: u32 = 8;
+const SCHEMA_VERSION: u32 = 9;
+const CREATE_HISTORY: &str = "CREATE TABLE previous_plugins AS SELECT * FROM plugins LIMIT 0";
 pub const DATABASE: &str = "plugins.duckdb";
 const INFO: &str = "id, api_version, name, description, version, capabilities";
 const SOURCE_COLUMNS: &str = "source, executable, revision, package, bin, checked_at, latest, release_tag, legacy_id, legacy_data_dir";
@@ -358,14 +359,15 @@ impl Catalog {
         let mut db = Self::connect(dir, false)?;
         match db.schema_version()? {
             Some(SCHEMA_VERSION) => {}
-            Some(version @ 5..=7) => {
+            Some(version @ 5..=8) => {
                 let tx = db.conn.transaction()?;
                 if version < 7 {
                     tx.execute_batch("ALTER TABLE plugins ADD COLUMN local_command VARCHAR")?;
                 }
-                if version >= 6 {
+                if (6..=7).contains(&version) {
                     tx.execute_batch("DROP TABLE command_preferences")?;
                 }
+                tx.execute_batch(CREATE_HISTORY)?;
                 tx.execute(
                     "UPDATE dm_catalog_meta SET schema_version=?",
                     [SCHEMA_VERSION],
@@ -437,6 +439,7 @@ impl Catalog {
                 Err(e) => return Err(e.into()),
             }
         }
+        tx.execute_batch(CREATE_HISTORY)?;
         tx.execute("INSERT INTO dm_catalog_meta VALUES (?)", [SCHEMA_VERSION])?;
         tx.commit()?;
         Ok(())
@@ -514,19 +517,32 @@ impl Catalog {
     }
 
     pub fn installed(&self, id: &str) -> Result<Option<Installed>> {
-        validate_id(id)?;
-        let plugin = self
-            .conn
-            .query_row(
-                &format!("SELECT {INFO},{SOURCE_COLUMNS},local_command FROM plugins WHERE id=?"),
+        read_install(&self.conn, "plugins", id)
+    }
+
+    // Rotate the recovery record and publish the active install in one transaction.
+    pub fn publish(&mut self, install: &Installed, save_current: bool) -> Result<Option<String>> {
+        let tx = self.conn.transaction()?;
+        let mut obsolete = None;
+        if save_current {
+            let id = &install.info.id;
+            obsolete = take_previous(&tx, id)?.map(|previous| previous.executable);
+            tx.execute(
+                "INSERT INTO previous_plugins BY NAME SELECT * FROM plugins WHERE id=?",
                 [id],
-                installed_row,
-            )
-            .optional()?;
-        if let Some(item) = &plugin {
-            item.validate()?;
+            )?;
         }
-        Ok(plugin)
+        install.write(&tx)?;
+        tx.commit()?;
+        Ok(obsolete)
+    }
+
+    pub fn uninstall(&mut self, id: &str) -> Result<Option<String>> {
+        let tx = self.conn.transaction()?;
+        let previous = take_previous(&tx, id)?;
+        tx.execute("DELETE FROM plugins WHERE id=?", [id])?;
+        tx.commit()?;
+        Ok(previous.map(|p| p.executable))
     }
 
     pub fn all_installed(&self) -> Result<Vec<Installed>> {
@@ -541,4 +557,25 @@ impl Catalog {
         }
         Ok(rows)
     }
+}
+
+fn read_install(conn: &Connection, table: &str, id: &str) -> Result<Option<Installed>> {
+    validate_id(id)?;
+    let plugin = conn
+        .query_row(
+            &format!("SELECT {INFO},{SOURCE_COLUMNS},local_command FROM {table} WHERE id=?"),
+            [id],
+            installed_row,
+        )
+        .optional()?;
+    if let Some(item) = &plugin {
+        item.validate()?;
+    }
+    Ok(plugin)
+}
+
+pub fn take_previous(conn: &duckdb::Transaction<'_>, id: &str) -> Result<Option<Installed>> {
+    let previous = read_install(conn, "previous_plugins", id)?;
+    conn.execute("DELETE FROM previous_plugins WHERE id=?", [id])?;
+    Ok(previous)
 }
