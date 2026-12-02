@@ -89,7 +89,7 @@ jobs:
           pattern: release-*
           path: dist
           merge-multiple: true
-      - name: Publish binaries and checksums
+      - name: Publish binaries
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
@@ -100,11 +100,11 @@ jobs:
             "$BINARY-aarch64-unknown-linux-gnu"
             "$BINARY-x86_64-unknown-linux-gnu"
           )
-          sha256sum "${files[@]}" > SHA256SUMS
+          for file in "${files[@]}"; do test -s "$file" || exit 1; done
           flags=()
           if [[ "$GITHUB_REF" == refs/heads/main ]]; then
             gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null ||
               test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
           fi
           if [[ "${TAG%%+*}" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${flags[@]}" "${files[@]}" SHA256SUMS
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${flags[@]}" "${files[@]}"

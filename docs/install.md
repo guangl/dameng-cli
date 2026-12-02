@@ -15,16 +15,15 @@ GitHub Release 提供内嵌 DuckDB 的管理器。先运行 `uname -sm` 确认�
 | `Linux x86_64`（GNU/Linux） | `dm-x86_64-unknown-linux-gnu` |
 | `Linux aarch64`（GNU/Linux） | `dm-aarch64-unknown-linux-gnu` |
 
-在[最新 Release](https://github.com/guangl/dm-cli/releases/latest) 中可查看版本说明、实际发布的文件和 `SHA256SUMS`。v0.2.0 起管理器程序名为 `dm`。用 `command -v dm` 确认路径，运行 `dm --version` 核对版本。
+在[最新 Release](https://github.com/guangl/dm-cli/releases/latest) 中可查看版本说明、各平台的程序及其 SHA-256 摘要。v0.2.0 起管理器程序名为 `dm`。用 `command -v dm` 确认路径，运行 `dm --version` 核对版本。
 
 ## 下载、校验并安装
 
-下方脚本默认下载最新 Release。脚本为当前平台选择文件，通过 SHA-256 校验后将其安装到用户目录。
+下方脚本需要 `curl` 和 `jq`。它从 GitHub API 获取最新 Release 中当前平台的下载地址和 SHA-256 摘要，校验通过后安装到用户目录。
 
 ```sh
 (
   set -eu
-  base=https://github.com/guangl/dm-cli/releases/latest/download
   case "$(uname -sm)" in
     "Darwin arm64") asset=dm-aarch64-apple-darwin ;;
     "Linux aarch64") asset=dm-aarch64-unknown-linux-gnu ;;
@@ -34,17 +33,14 @@ GitHub Release 提供内嵌 DuckDB 的管理器。先运行 `uname -sm` 确认�
   stage=$(mktemp -d)
   trap 'rm -rf "$stage"' EXIT
   cd "$stage"
-  curl -fLsSO "$base/SHA256SUMS"
-  if ! awk -v name="$asset" '$2 == name { found=1 } END { exit !found }' SHA256SUMS; then
-    # 早期标签以项目名发布二进制。
-    asset="dm-cli-${asset#dm-}"
-  fi
-  awk -v asset="$asset" '$2 == asset { print }' SHA256SUMS > selected.sha256
-  if [ ! -s selected.sha256 ]; then
-    echo "所选 Release 未提供 ${asset}，请选用其他版本或从源码构建" >&2
-    exit 1
-  fi
-  curl -fLsSO "$base/$asset"
+  curl -fsSL https://api.github.com/repos/guangl/dm-cli/releases/latest -o release.json
+  entry=$(jq -ec --arg name "$asset" --arg legacy "dm-cli-${asset#dm-}" '
+    (.assets | INDEX(.name)) | .[$name] // .[$legacy]
+  ' release.json)
+  url=$(printf '%s' "$entry" | jq -er '.browser_download_url')
+  hash=$(printf '%s' "$entry" | jq -er '.digest | capture("^sha256:(?<hash>[0-9a-f]{64})$").hash')
+  printf '%s  %s\n' "$hash" "$asset" > selected.sha256
+  curl -fLsS "$url" -o "$asset"
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum -c selected.sha256
   else
