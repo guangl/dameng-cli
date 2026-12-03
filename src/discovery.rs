@@ -1,4 +1,5 @@
-use crate::catalog::{PluginInfo, is_builtin};
+use crate::catalog::{Catalog, PluginInfo, is_builtin};
+use crate::config::Config;
 use crate::diagnostics::outln;
 use anyhow::{Result, bail};
 use std::path::Path;
@@ -31,13 +32,21 @@ pub const DIRECTORY: &[DirectoryEntry] = &[
     },
 ];
 
+fn directory_entry(id: &str) -> Option<&'static DirectoryEntry> {
+    DIRECTORY.iter().find(|entry| entry.id == id)
+}
+
+pub fn repo_for_id(id: &str) -> Result<&str> {
+    crate::catalog::validate_id(id)?;
+    Ok(directory_entry(id).map_or(&id[1..], |entry| entry.repo))
+}
+
 pub fn default_example(id: &str, source: &str) -> Option<&'static str> {
     let repo = source.strip_prefix("https://github.com/")?;
     let repo = repo.split_once('@').map_or(repo, |(repo, _)| repo);
     let repo = repo.strip_suffix(".git").unwrap_or(repo);
-    DIRECTORY
-        .iter()
-        .find(|plugin| plugin.id == id && plugin.repo.eq_ignore_ascii_case(repo))
+    directory_entry(id)
+        .filter(|plugin| plugin.repo.eq_ignore_ascii_case(repo))
         .map(|plugin| plugin.example)
 }
 
@@ -86,6 +95,56 @@ pub fn install_id(path: &Path) -> Result<Option<&str>> {
         Ok(_) => Ok(None),
         Err(e) => Err(e.into()),
     }
+}
+
+pub fn command_prefix(home: Option<&Path>) -> String {
+    match home {
+        Some(path) => format!("dm --home {}", shell_path(path)),
+        None => "dm".to_owned(),
+    }
+}
+
+pub fn print_example(config: &Config, info: &PluginInfo, home: Option<&Path>) -> Result<()> {
+    let prefix = command_prefix(home);
+    // Resolve the current name just as dispatch would, including any concurrent rename.
+    match Catalog::read(&config.data).and_then(|db| db.resolve_command(&info.id)) {
+        Ok(Some(installed)) => {
+            let example = installed
+                .info
+                .capabilities
+                .example
+                .as_deref()
+                .or_else(|| default_example(&info.id, &installed.origin.source));
+            if let Some(example) = example {
+                outln!(
+                    "用法示例：{prefix} {} {example}",
+                    installed.info.command_name()
+                )?;
+            } else {
+                outln!(
+                    "查看插件详情：{prefix} show {}",
+                    installed.info.command_name()
+                )?;
+            }
+            return Ok(());
+        }
+        Ok(None) => return Ok(()),
+        Err(err) => {
+            crate::diagnostics::warn(err.context(format!("暂无法显示 {} 的示例命令", info.id)))
+        }
+    }
+    outln!("查看插件详情：{prefix} show {}", info.id)?;
+    Ok(())
+}
+
+// Quote a displayed path for the supported Unix shells or for PowerShell on Windows.
+fn shell_path(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    #[cfg(unix)]
+    let quoted = path.replace('\'', "'\\''");
+    #[cfg(not(unix))]
+    let quoted = path.replace('\'', "''");
+    format!("'{quoted}'")
 }
 
 pub fn print_first_install(prefix: &str) -> Result<()> {

@@ -70,35 +70,7 @@ pub enum Action {
     },
     /// 从插件目录、本地文件、GitHub 或离线包安装
     #[command(after_help = crate::discovery::source_install_help(), group(clap::ArgGroup::new("input").required(true).args(["file","github","release","offline"])))]
-    Install {
-        /// 本地文件路径、目录短名或 @作者名/插件名（同名本地文件优先于短名）
-        #[arg(value_name = "FILE_OR_PLUGIN", add = ArgValueCompleter::new(completion::install))]
-        file: Option<PathBuf>,
-        /// GitHub 仓库 OWNER/REPO 或 HTTPS 地址
-        #[arg(long)]
-        github: Option<String>,
-        /// 从公开 GitHub Release 安装本机的预编译插件
-        #[arg(long)]
-        release: Option<String>,
-        /// 从离线包目录安装管理器中登记的插件
-        #[arg(long)]
-        offline: Option<PathBuf>,
-        /// 指定 Git 提交
-        #[arg(long, requires = "github")]
-        rev: Option<String>,
-        /// 从 Cargo 工作区选择包
-        #[arg(long, requires = "github")]
-        package: Option<String>,
-        /// 选择要安装的 Cargo 二进制目标
-        #[arg(long, requires = "github")]
-        bin: Option<String>,
-        /// 指定此插件在本机的执行命令名
-        #[arg(long = "as", value_name = "COMMAND", conflicts_with = "offline")]
-        local_command: Option<String>,
-        /// 替换已有插件
-        #[arg(long)]
-        replace: bool,
-    },
+    Install(InstallArgs),
     /// 导出插件清单或包含管理器和全部已安装程序的离线包
     Export {
         destination: PathBuf,
@@ -163,6 +135,37 @@ pub enum Action {
         #[arg(add = ArgValueCandidates::new(completion::installed))]
         selector: String,
     },
+}
+
+#[derive(clap::Args)]
+pub struct InstallArgs {
+    /// 本地文件路径、目录短名或 @作者名/插件名（同名本地文件优先于短名）
+    #[arg(value_name = "FILE_OR_PLUGIN", add = ArgValueCompleter::new(completion::install))]
+    pub file: Option<PathBuf>,
+    /// GitHub 仓库 OWNER/REPO 或 HTTPS 地址
+    #[arg(long)]
+    pub github: Option<String>,
+    /// 从公开 GitHub Release 安装本机的预编译插件
+    #[arg(long)]
+    pub release: Option<String>,
+    /// 从离线包目录安装管理器中登记的插件
+    #[arg(long)]
+    pub offline: Option<PathBuf>,
+    /// 指定 Git 提交
+    #[arg(long, requires = "github")]
+    pub rev: Option<String>,
+    /// 从 Cargo 工作区选择包
+    #[arg(long, requires = "github")]
+    pub package: Option<String>,
+    /// 选择要安装的 Cargo 二进制目标
+    #[arg(long, requires = "github")]
+    pub bin: Option<String>,
+    /// 指定此插件在本机的执行命令名
+    #[arg(long = "as", value_name = "COMMAND", conflicts_with = "offline")]
+    pub local_command: Option<String>,
+    /// 替换已有插件
+    #[arg(long)]
+    pub replace: bool,
 }
 
 #[derive(Clone, Copy, ValueEnum)]

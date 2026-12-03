@@ -1,4 +1,5 @@
 mod catalog;
+mod checksum;
 mod cli;
 mod commands;
 mod completion;
@@ -6,6 +7,7 @@ mod config;
 mod diagnostics;
 mod discovery;
 mod dispatch;
+mod github;
 mod hooks;
 mod install;
 mod logging;
@@ -66,7 +68,7 @@ async fn run(matches: &clap::ArgMatches, name: &str) -> Result<()> {
     logging::init(&config.log_path, config.level)?;
     log::debug!("{name} 开始");
     match cli.command {
-        Some(action) => commands::execute(config, action, cli.home).await,
+        Some(action) => commands::execute(config, action, cli.home.as_deref()).await,
         None => commands::overview(&config, cli.home.as_deref()),
     }
 }
