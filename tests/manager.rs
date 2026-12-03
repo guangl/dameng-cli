@@ -578,13 +578,13 @@ fn search_offline_leaves_installed_list_unchanged() {
         )
     };
     let (all, _) = search(&[]);
-    assert!(all.contains("@guangl/upgrade-remind"));
+    assert!(all.contains("@guangl/dm-database-upgrade-remind"));
     assert!(all.contains("dm install @guangl/sqllog2db"));
     let (matched, _) = search(&["SqL", "日志"]);
     assert!(matched.contains("dm install @guangl/sqllog2db"));
-    assert!(!matched.contains("upgrade-remind"));
+    assert!(!matched.contains("dm-database-upgrade-remind"));
     let (matched, _) = search(&["升级 参数"]);
-    assert!(matched.contains("dm install @guangl/upgrade-remind"));
+    assert!(matched.contains("dm install @guangl/dm-database-upgrade-remind"));
     assert!(!matched.contains("sqllog2db"));
     let (missing, explanation) = search(&["升级", "日志"]);
     assert!(missing.is_empty());
@@ -594,7 +594,7 @@ fn search_offline_leaves_installed_list_unchanged() {
     let first = call(dir, &[], true);
     for (purpose, id) in [
         ("SQL 日志", "@guangl/sqllog2db"),
-        ("默认参数", "@guangl/upgrade-remind"),
+        ("默认参数", "@guangl/dm-database-upgrade-remind"),
     ] {
         assert!(
             first

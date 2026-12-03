@@ -14,11 +14,11 @@ pub struct DirectoryEntry {
 
 pub const DIRECTORY: &[DirectoryEntry] = &[
     DirectoryEntry {
-        id: "@guangl/upgrade-remind",
-        repo: "guangl/dm-upgrade-remind",
+        id: "@guangl/dm-database-upgrade-remind",
+        repo: "guangl/dm-database-upgrade-remind",
         description: "比较达梦版本的默认参数，生成升级评审报告",
         keywords: "对比 差异 配置 compare upgrade defaults",
-        bin: "upgrade-remind",
+        bin: "dm-database-upgrade-remind",
         example: "--help",
     },
     DirectoryEntry {
@@ -172,16 +172,19 @@ mod tests {
 
     #[test]
     fn known_examples_match_both_id_and_repository_including_pinned_sources() {
-        let source = "https://github.com/Guangl/dm-upgrade-remind.git@stable";
+        let source = "https://github.com/Guangl/dm-database-upgrade-remind.git@stable";
         assert_eq!(
-            default_example("@guangl/upgrade-remind", source),
+            default_example("@guangl/dm-database-upgrade-remind", source),
             Some("--help")
         );
-        assert_eq!(default_example("@other/upgrade-remind", source), None);
+        assert_eq!(
+            default_example("@other/dm-database-upgrade-remind", source),
+            None
+        );
         assert_eq!(
             default_example(
-                "@guangl/upgrade-remind",
-                "https://github.com/other/dm-upgrade-remind"
+                "@guangl/dm-database-upgrade-remind",
+                "https://github.com/other/dm-database-upgrade-remind"
             ),
             None
         );

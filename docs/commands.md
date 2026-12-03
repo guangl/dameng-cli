@@ -12,13 +12,13 @@ title: dm 命令与参数
 
 | 命令 | 参数和行为 |
 | --- | --- |
-| `dm <命令名> [参数...]` | 运行提供该命令的插件，例如 `dm upgrade-remind --help`。执行名重名时列出冲突 ID，提示改名并返回非零。 |
+| `dm <命令名> [参数...]` | 运行提供该命令的插件，例如 `dm dm-database-upgrade-remind --help`。执行名重名时列出冲突 ID，提示改名并返回非零。 |
 | `dm run <命令名或完整 ID> [参数...]` | 按命令名或完整 ID 执行。两种写法都会检查该插件的本地执行名是否唯一。 |
 | `dm rename <执行名或完整 ID> <新命令名>`、`dm rename <执行名或完整 ID> --reset` | 设置本地执行名，或恢复当前版本声明的命令名。 |
 | `dm list` | 列出已安装的插件，显示 ID、来源类别、版本、名称、说明和执行命令。 |
 | `dm search [关键词 ...]` | 在随管理器发布的插件目录中按用途、ID、仓库名或关键词搜索，多个词须全部匹配。省略关键词列出全部条目，未安装时显示安装命令，已安装时显示本机帮助命令。执行名冲突时提示用完整 ID 查看详情。可离线查询。 |
 | `dm show <执行名或完整 ID> [--format toml\|json]` | 输出插件身份、安装来源及已声明的配置和钩子。默认格式为 TOML。 |
-| `dm install <短名或完整 ID> [--as 命令名] [--replace]` | 例：`dm install sqllog2db`。同名本地文件优先，目录短名重名时须指定完整 ID。安装对应 GitHub 仓库的最新 Release 并核对插件 ID。默认仓库为 `作者名/插件名`，`@guangl/upgrade-remind` 和 `@guangl/sqllog2db` 分别对应 `guangl/dm-upgrade-remind` 和 `guangl/dm-database-sqllog2db`。 |
+| `dm install <短名或完整 ID> [--as 命令名] [--replace]` | 例：`dm install sqllog2db`。同名本地文件优先，目录短名重名时须指定完整 ID。安装对应 GitHub 仓库的最新 Release 并核对插件 ID。默认仓库为 `作者名/插件名`，`@guangl/dm-database-upgrade-remind` 和 `@guangl/sqllog2db` 分别对应 `guangl/dm-database-upgrade-remind` 和 `guangl/dm-database-sqllog2db`。 |
 | `dm install <FILE> [--replace]` | 复制当前平台的插件可执行文件，调用其元数据入口，并以插件返回的 ID 登记。 |
 | `dm install --github <OWNER/REPO> [--rev COMMIT] [--package PACKAGE] [--bin BIN] [--replace]` | 通过 Cargo 从 GitHub 编译并安装一个插件。 |
 | `dm install --release OWNER/REPO [--replace]` | 从公开仓库最新 Release 安装当前平台的插件，使用系统 curl。|
@@ -49,7 +49,7 @@ Release 安装和下载优先匹配目标三元组。仅在 `aarch64-unknown-lin
 | GitHub 安装 | `--rev <COMMIT>` | 固定到指定提交，建议使用完整 SHA。省略则跟踪默认分支的 HEAD。 |
 | GitHub 安装 | `--package <PACKAGE>` | 指定 Cargo 工作区中的包名，取自该包的 `Cargo.toml`。 |
 | GitHub 安装 | `--bin <BIN>` | 指定 Cargo 二进制目标名，适用于一个包提供多个程序。最终需要选出一个程序。 |
-| `show <执行名或完整 ID>` | `--path` | 输出已安装插件的可执行文件绝对路径。可用 `"$(dm show @guangl/upgrade-remind --path)" --help` 调用托管程序。 |
+| `show <执行名或完整 ID>` | `--path` | 输出已安装插件的可执行文件绝对路径。可用 `"$(dm show @guangl/dm-database-upgrade-remind --path)" --help` 调用托管程序。 |
 | `config` | `--path <config\|plugins\|data\|log>` | 输出选定项目的绝对路径。config 和 log 为文件，plugins 和 data 为目录。 |
 | `install` | `--replace` | 替换已有的同 ID 自定义插件，并登记本次来源和构建选项。默认遇到重复 ID 会报错。 |
 | `upgrade` | `-n, --dry-run` | 无参数预览逐项显示可升级项及错误，汇总已是最新、固定提交和来源版本较旧的数量。指定插件时逐项显示版本详情。预览按需刷新索引。默认直接执行升级。 |

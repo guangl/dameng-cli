@@ -615,10 +615,10 @@ fn arm64_gnu_can_download_a_verified_musl_only_release() {
     let home = dir.join("home");
     let gnu = "aarch64-unknown-linux-gnu";
     let musl = "aarch64-unknown-linux-musl";
-    let binary = "dm-upgrade-remind";
+    let binary = "dm-database-upgrade-remind";
     let folder = format!("{binary}-v0.1.1-{musl}");
     let archive_name = format!("{folder}.tar.gz");
-    let code = plugin("@guangl/upgrade-remind", "0.1.1");
+    let code = plugin("@guangl/dm-database-upgrade-remind", "0.1.1");
     let archive = archive_plugin(&folder, binary, &code);
     let hash = |bytes: &[u8]| -> String {
         Sha256::digest(bytes)
@@ -668,7 +668,9 @@ fn arm64_gnu_can_download_a_verified_musl_only_release() {
             &["install", "--release", "test/sample"],
             true,
         );
-        assert!(run(&home, dir, dir, &["list"], true).contains("@guangl/upgrade-remind"));
+        assert!(
+            run(&home, dir, dir, &["list"], true).contains("@guangl/dm-database-upgrade-remind")
+        );
     }
     for target in ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"] {
         assert!(fetch(target, "no-match", false).contains("没有"));
