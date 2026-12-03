@@ -2,6 +2,10 @@
 
 ## 未发布
 
+## v0.2.3 · 2026-12-03
+
+- 升级评审插件改名为 `@guangl/dm-database-upgrade-remind`。使用 `dm install @guangl/dm-database-upgrade-remind` 安装，使用 `dm dm-database-upgrade-remind --version` 核对版本。
+- 系统错误现在显示错误码和处理建议。
 - 管理器 Release 只附带三个平台的程序。安装脚本使用 GitHub 提供的 SHA-256 摘要校验下载。
 - 首次运行 `dm` 会按用途列出插件，每项附一条可直接复制的安装命令。
 - `dm search 日志` 会按本机安装状态显示下一步。已安装的插件使用本机执行名查看帮助；执行名冲突时，用完整 ID 查看详情。源码安装示例见 `dm help install`。

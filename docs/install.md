@@ -68,7 +68,7 @@ dm install @guangl/sqllog2db
 dm sqllog2db --help
 ```
 
-从 `main` 构建的版本还支持短名：`dm install sqllog2db`。第一次输入 `dm` 会列出插件用途和安装命令。运行 `dm search 日志` 可以离线查找插件，安装后再次搜索会显示本机的帮助命令。如果给插件取名为 `logs`，就会看到 `dm logs --help`。
+v0.2.3 起还支持短名：`dm install sqllog2db`。第一次输入 `dm` 会列出插件用途和安装命令。运行 `dm search 日志` 可以离线查找插件，安装后再次搜索会显示本机的帮助命令。如果给插件取名为 `logs`，就会看到 `dm logs --help`。
 
 ## 从 crates.io 安装
 
