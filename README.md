@@ -2,7 +2,21 @@
 
 [文档首页](https://guangl.github.io/dameng-cli/) · [更新日志](CHANGELOG.md) · [版本发布](https://github.com/guangl/dameng-cli/releases)
 
-`dm` 管理独立编译的 Rust 插件程序，初始列表为空。从 [GitHub Releases](https://github.com/guangl/dameng-cli/releases/latest) 下载管理器，或运行 `cargo install dameng-cli --locked` 从 crates.io 安装。安装后，在任意目录运行 `dm` 即可查看每个插件的运行命令和用途。运行 `dm list` 可查看完整 ID、版本和来源。目录中的插件可以直接按短名安装，例如 `dm install sqllog2db`，也支持完整 ID `@作者/插件名`。`show`、`upgrade`、`rollback`、`rename`、`remove` 都接受本机执行名，重名时用完整 ID 选择插件。
+用 `dm` 可以按用途找到达梦数据库工具，安装后直接运行。在 Apple 芯片 Mac 或 x86_64、ARM64 的 GNU/Linux 上，运行以下命令下载、校验并安装管理器。
+
+```sh
+installer=$(curl -fsSL https://guangl.github.io/dameng-cli/install.sh) && sh -c "$installer"
+```
+
+安装成功后，在当前终端载入安装目录，再安装并运行 SQL 日志插件。
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+dm install sqllog2db
+dm sqllog2db --help
+```
+
+运行 `dm search` 可查看可安装的插件，`dm list` 可查看本机安装的插件 ID、版本和来源。使用 Cargo 的用户也可以运行 `cargo install dameng-cli --locked` 安装管理器。
 
 | 使用场景 | 文档 |
 | --- | --- |
@@ -47,7 +61,7 @@ dm upgrade log-levels
 dm remove log-levels
 ```
 
-插件 ID 统一为 `@作者名/插件名`，由插件的 TOML 或 JSON 元数据声明。执行时用插件声明的命令，例如 `dm log-levels sample.log`。可选元数据字段 `command` 指定命令名，省略时取 ID 中斜杠后的部分。`dm list` 会列出命令名。多个插件使用同一个执行名时，每次调用都会列出冲突的完整 ID 并退出。例如两个插件都叫 `scan`，可以运行 `dm rename @bob/scanner scan-b`，再分别用 `dm scan` 和 `dm scan-b` 执行。安装时也可直接指定 `dm install @bob/scanner --as scan-b`。`--github` 和 `--release` 的参数仍是 GitHub 仓库地址。
+插件 ID 统一为 `@作者名/插件名`，由插件的 TOML 或 JSON 元数据声明。`show`、`upgrade`、`rollback`、`rename` 和 `remove` 都接受本机执行名，重名时可用完整 ID 选择插件。执行时用插件声明的命令，例如 `dm log-levels sample.log`。可选元数据字段 `command` 指定命令名，省略时取 ID 中斜杠后的部分。`dm list` 会列出命令名。多个插件使用同一个执行名时，每次调用都会列出冲突的完整 ID 并退出。例如两个插件都叫 `scan`，可以运行 `dm rename @bob/scanner scan-b`，再分别用 `dm scan` 和 `dm scan-b` 执行。安装时也可直接指定 `dm install @bob/scanner --as scan-b`。`--github` 和 `--release` 的参数仍是 GitHub 仓库地址。
 
 旧安装记录和 v1 清单会自动补全 ID。GitHub 来源采用小写仓库所有者，本地来源采用 `@local`，插件名保留原 ID（包括已有的 `dm-`）。运行 `dm list` 可查看迁移结果。已有插件的钩子继续使用原数据目录。管理器兼容 v1 至 v3 清单。导出时保留本地执行名，离线包中每个插件的相对路径为 `plugins/@作者名/插件名`。
 
@@ -66,7 +80,7 @@ dm export plugins.toml
 dm restore plugins.toml
 ```
 
-Release 安装会选择当前平台的预编译程序，校验 SHA-256，并记录仓库和标签供后续升级。清单记录每个插件的来源、版本、已安装程序的摘要，以及 Git 提交和构建选项。恢复时按清单中记录的提交或标签安装。
+Release 安装会选择当前平台的预编译程序并校验 SHA-256。支持 `--tag` 的管理器可用 `dm install sqllog2db --tag v4.0.0` 安装已验证的版本，再用 `dm show sqllog2db` 核对 `release_tag`。省略标签时安装最新 Release。后续 `dm upgrade` 仍会跟踪最新 Release。清单记录每个插件的来源、版本、已安装程序的摘要，以及 Git 提交和构建选项。恢复时按清单中记录的提交或标签安装。
 
 要在没有网络和 Rust 工具链的同平台机器上安装，先运行 `dm export --bundle dm-kit`，复制整个目录，在目标机器运行 `./dm-kit/dm install --offline dm-kit`。从 Mac 为 Linux 准备单个插件可用 `dm download --release OWNER/REPO --target x86_64-unknown-linux-gnu --output plugin-linux`。校验和管理器安装步骤见[离线安装指南](docs/install.md#离线安装)。
 
@@ -116,7 +130,7 @@ dm upgrade log-levels      # 仅升级指定插件
 | 插件数据库与锁文件 | `~/.local/share/dm-cli/data/` |
 | 管理器操作日志 | `~/.local/state/dm-cli/dm-cli.log` |
 
-管理器本身由 Cargo 安装，通常位于 `~/.cargo/bin/dm`。各根目录可通过 `XDG_CONFIG_HOME`、`XDG_DATA_HOME` 和 `XDG_STATE_HOME` 调整。插件可以用 `dm config --path data` 获取有效数据目录，在其下以插件 ID 建子目录。例如，新安装的 `@guangl/log-levels` 可将数据保存在 `data/@guangl/log-levels/`。
+管理器默认安装在 `~/.cargo/bin/dm`。各根目录可通过 `XDG_CONFIG_HOME`、`XDG_DATA_HOME` 和 `XDG_STATE_HOME` 调整。插件可以用 `dm config --path data` 获取有效数据目录，在其下以插件 ID 建子目录。例如，新安装的 `@guangl/log-levels` 可将数据保存在 `data/@guangl/log-levels/`。
 
 配置文件允许单独指定 `plugins_dir`（可执行文件所在目录）、`data_dir`（数据库和锁所在目录）及 `log.file`。相对路径以配置文件所在目录为基准。`[log]` 下的 `level` 默认为 `info`，记录命令结果、耗时（`elapsed_ms`）和插件变更。`warn` 记录警告和错误，`error` 仅记录错误，`off` 关闭文件日志。排查升级慢或失败时，可以只对这次运行启用 `debug`，查看检查了哪些来源、是否下载或编译插件。`trace` 还会记录读取元数据的程序路径。
 

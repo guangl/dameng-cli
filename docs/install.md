@@ -5,9 +5,30 @@ title: 安装 dm
 
 # 安装 dm
 
-GitHub Release 提供内嵌 DuckDB 的管理器。先运行 `uname -sm` 确认系统和架构，然后在同一个终端中完成下载、校验和安装。
+## 下载、校验并安装
 
-## 选择发行文件
+在 Apple 芯片 Mac 或 x86_64、ARM64 的 GNU/Linux 上运行以下命令。安装脚本会选择当前平台的 GitHub Release 程序，按 GitHub 提供的 SHA-256 摘要校验后，安装到 `~/.cargo/bin/dm`。需要 `curl`、一个 JSON 解析工具（`jq` 或 `python3`）和一个校验工具（`sha256sum` 或 `shasum`）。
+
+```sh
+installer=$(curl -fsSL https://guangl.github.io/dameng-cli/install.sh) && sh -c "$installer"
+```
+
+安装成功后，将安装目录加入当前终端的 `PATH` 并核对版本。
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+dm --version
+```
+
+默认获取最新 Release。要在另一台机器安装同一版本，可指定管理器标签。下面的命令把 v0.2.3 安装到自选目录。
+
+```sh
+installer=$(curl -fsSL https://guangl.github.io/dameng-cli/install.sh) && sh -c "$installer" install.sh --version v0.2.3 --bin-dir "$HOME/.local/bin"
+```
+
+安装成功后，运行 `"$HOME/.local/bin/dm" --version` 核对指定目录中的版本。
+
+在源码目录中，可直接运行 `sh docs/install.sh`，参数与在线安装相同。要在新终端中直接使用 `dm`，将所选目录加入 shell 配置文件的 `PATH`。手工下载时，可以用 `uname -sm` 对照下表选择发行文件。[GitHub Releases](https://github.com/guangl/dameng-cli/releases)
 
 | `uname -sm` | 对应的 Release 文件 |
 | --- | --- |
@@ -15,60 +36,26 @@ GitHub Release 提供内嵌 DuckDB 的管理器。先运行 `uname -sm` 确认�
 | `Linux x86_64`（GNU/Linux） | `dm-x86_64-unknown-linux-gnu` |
 | `Linux aarch64`（GNU/Linux） | `dm-aarch64-unknown-linux-gnu` |
 
-在[最新 Release](https://github.com/guangl/dameng-cli/releases/latest) 中可查看版本说明、各平台的程序及其 SHA-256 摘要。v0.2.0 起管理器程序名为 `dm`。用 `command -v dm` 确认路径，运行 `dm --version` 核对版本。
+## 安装第一个插件
 
-## 下载、校验并安装
-
-下方脚本需要 `curl` 和 `jq`。它从 GitHub API 获取最新 Release 中当前平台的下载地址和 SHA-256 摘要，校验通过后安装到用户目录。
+以 SQL 日志解析工具为例，先按用途查找，然后按短名安装并查看插件用法。
 
 ```sh
-(
-  set -eu
-  case "$(uname -sm)" in
-    "Darwin arm64") asset=dm-aarch64-apple-darwin ;;
-    "Linux aarch64") asset=dm-aarch64-unknown-linux-gnu ;;
-    "Linux x86_64") asset=dm-x86_64-unknown-linux-gnu ;;
-    *) echo "请从源码构建此平台的 dm" >&2; exit 1 ;;
-  esac
-  stage=$(mktemp -d)
-  trap 'rm -rf "$stage"' EXIT
-  cd "$stage"
-  curl -fsSL https://api.github.com/repos/guangl/dameng-cli/releases/latest -o release.json
-  entry=$(jq -ec --arg name "$asset" --arg legacy "dm-cli-${asset#dm-}" '
-    (.assets | INDEX(.name)) | .[$name] // .[$legacy]
-  ' release.json)
-  url=$(printf '%s' "$entry" | jq -er '.browser_download_url')
-  hash=$(printf '%s' "$entry" | jq -er '.digest | capture("^sha256:(?<hash>[0-9a-f]{64})$").hash')
-  printf '%s  %s\n' "$hash" "$asset" > selected.sha256
-  curl -fLsS "$url" -o "$asset"
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum -c selected.sha256
-  else
-    shasum -a 256 -c selected.sha256
-  fi
-  mkdir -p "$HOME/.cargo/bin"
-  install -m 755 "$asset" "$HOME/.cargo/bin/dm"
-)
-```
-
-将安装目录加入当前终端的 PATH。若要长期生效，将第一行写入 shell 配置文件。
-
-```sh
-export PATH="$HOME/.cargo/bin:$PATH"
-dm --version
-dm list
-```
-
-### 安装第一个插件
-
-v0.2.1 用户可以运行 `dm install --release guangl/dm-database-sqllog2db`。v0.2.2 支持用完整 ID 安装日志工具：
-
-```sh
-dm install @guangl/sqllog2db
+dm search 日志
+dm install sqllog2db
 dm sqllog2db --help
 ```
 
-v0.2.3 起还支持短名：`dm install sqllog2db`。第一次输入 `dm` 会列出插件用途和安装命令。运行 `dm search 日志` 可以离线查找插件，安装后再次搜索会显示本机的帮助命令。如果给插件取名为 `logs`，就会看到 `dm logs --help`。
+短名安装从 v0.2.3 开始支持。v0.2.2 可使用 `dm install @guangl/sqllog2db`，v0.2.1 可使用 `dm install --release guangl/dm-database-sqllog2db`。
+
+要复现生产环境的插件版本，可先运行 `dm help install` 确认当前管理器支持 `--tag`，然后在新环境执行以下命令。输出中的 `release_tag` 应为 `v4.0.0`。如果已经安装了其他版本，确认要替换后加 `--replace`。
+
+```sh
+dm install sqllog2db --tag v4.0.0
+dm show sqllog2db
+```
+
+`--tag` 只选择本次安装的 Release。后续 `dm upgrade` 仍可升级到最新 Release。
 
 ## 从 crates.io 安装
 
@@ -91,7 +78,7 @@ cargo install --path . --locked --bin dm
 
 从 v0.2.1 升级前可查阅[更新日志](https://github.com/guangl/dameng-cli/blob/main/CHANGELOG.md)，了解插件 ID 迁移和列表输出的变化。
 
-从 Release 安装时，再次执行下载脚本即可获取最新版本。要选择特定版本，将脚本中的 `base` 改为 `https://github.com/guangl/dameng-cli/releases/download/<标签>`。通过 Cargo 安装时，在新版源码目录重新运行安装命令。可用 `dm --version` 核对结果。已安装插件用 `dm upgrade` 升级，或用 `dm upgrade -n` 先预览，详见[命令参考](commands.md)。
+从 Release 安装时，重新运行安装脚本即可升级。使用自定义目录的用户需再次传入相同的 `--bin-dir`。使用 Cargo 的用户可重新运行对应的安装命令。运行 `command -v dm` 和 `dm --version` 核对当前终端调用的路径和版本。已安装插件用 `dm upgrade -n` 预览更新，用 `dm upgrade` 执行升级。[命令参考](commands.md)
 
 ## 离线安装
 
@@ -142,6 +129,6 @@ dm download --release OWNER/REPO --target x86_64-unknown-linux-gnu --output plug
 dm install ./plugin-linux
 ```
 
-`download` 校验发行文件并取出插件程序，不在下载机执行。单文件安装登记为本地来源。Release 资产名应以 `-<target>`、`-<target>.exe`、`-<target>.tar.gz` 或 `-<target>.zip` 结尾，每个平台需能唯一匹配。压缩包支持 `<程序>[-<标签>]-<target>` 的命名，在根目录或同名顶层目录中放置程序。读取 ZIP 需要下载机提供 `unzip`。支持 GitHub 资产的 SHA-256 digest 和发布者的 `SHA256SUMS`；两者都有时均须匹配。
+`download` 默认获取最新 Release。加 `--tag TAG` 可下载指定标签的程序。安装到目标机器前，`download` 只校验并提取插件程序。单文件安装登记为本地来源。Release 资产名应以 `-<target>`、`-<target>.exe`、`-<target>.tar.gz` 或 `-<target>.zip` 结尾，每个平台需能唯一匹配。压缩包支持 `<程序>[-<标签>]-<target>` 的命名，在根目录或同名顶层目录中放置程序。读取 ZIP 需要下载机提供 `unzip`。支持 GitHub 资产的 SHA-256 digest 和发布者的 `SHA256SUMS`；两者都有时均须匹配。
 
 **仅迁移清单。** `dm export plugins.toml` 写出全部插件的来源和已安装版本。目标机器用 `dm restore plugins.toml` 重新获取。源码来源按记录的提交编译，Release 来源按原标签下载目标平台的程序，本地来源读取原路径。原路径无法访问时，把对应二进制放在 `files/@作者名/插件名`，使用 `dm restore plugins.toml --files-dir ./files`。每次导出需指定新的文件或目录。

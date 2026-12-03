@@ -42,6 +42,7 @@ jobs:
           rustup override set stable
       - name: Check and test
         run: |
+          sh tests/install-manager.sh
           cargo fmt --all --check
           cargo clippy --release --locked --all-targets -- -D warnings
           cargo test --release --locked

@@ -130,7 +130,8 @@ pub async fn lookup(repo: &str, tag: Option<&str>) -> Result<Release> {
     if !out.status.success() {
         return Err(crate::diagnostics::CurlFailure(out.status)).with_context(|| {
             format!(
-                "读取 {repo} Release 失败：{}",
+                "读取 {repo} Release 失败（{}）：{}",
+                tag.unwrap_or("latest"),
                 String::from_utf8_lossy(&out.stderr).trim()
             )
         });
