@@ -3,12 +3,45 @@ layout: default
 title: 达梦数据库插件管理器
 home: true
 ---
+<style>
+#main{background:#f4f7f6;color:#142822}
+.hero{background:#102a24;color:#f4fff9;overflow:hidden;position:relative;border:0}
+.hero .hero-inner{display:grid;grid-template-columns:1.12fr 1fr;align-items:center;gap:2rem;padding-block:clamp(3rem,7vw,6rem)}
+.hero .hero-copy h1{color:white;font-size:clamp(3rem,6vw,5.8rem);letter-spacing:-.065em;line-height:1.13;margin:1rem 0}
+.hero .hero-copy h1 span{color:#99f6bf}
+.hero .hero-copy p{color:#c3d7cd;line-height:1.85;max-width:32rem}
+.hero .actions a{border-radius:6px;padding:.78rem 1.25rem;font-weight:650}
+.hero .actions .primary{background:#a7f6bb;color:#122d22}
+.hero .actions .secondary{color:white;background:transparent;border:1px solid #608174}
+.product-id,.module-label,.quickstart code{font-family:"IBM Plex Mono",Consolas,monospace}
+.product-id{color:#b4e8c7;letter-spacing:.08em;font-size:.94rem}
+.module-art{height:320px;position:relative;isolation:isolate;background-image:radial-gradient(#467463 1px,transparent 1px);background-size:18px 18px;mask-image:linear-gradient(90deg,transparent,#000 8%,#000 94%,transparent)}
+.module-layer{position:absolute;left:50%;top:50%;width:166px;height:166px;border:2px solid #b0ffd0;border-radius:22px;transform:translate(-50%,calc(-50% + var(--offset))) rotateX(54deg) rotateZ(-45deg);background:repeating-linear-gradient(90deg,#193e33 0 10px,#2a5545 11px 12px);box-shadow:-5px 6px 0 #579379,-9px 12px 0 #214c40}
+.module-layer:last-child{background:linear-gradient(130deg,#95e2b3,#daffe1);color:#194b34;display:grid;place-items:center;font:700 4.5rem/1 Consolas,monospace;letter-spacing:-.12em}
+.quickstart{padding-block:3.5rem;display:grid;grid-template-columns:1fr 1.1fr;gap:3rem;align-items:start}
+.quickstart h2,.manual h2{font-size:clamp(1.8rem,3vw,2.6rem);letter-spacing:-.045em;margin:0 0 1rem}
+.quickstart details{border-bottom:1px solid #b9ccc0;padding:.68rem 0}
+.quickstart summary{cursor:pointer;font-weight:650}
+.quickstart pre{padding:1rem;background:#e4ede7;color:#203a2d;border-radius:5px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.9rem}
+.quickstart .terminal{width:100%;min-width:0}
+.manual{border-top:1px solid #b9ccc0}
+@media(max-width:760px){.hero .hero-inner,.quickstart{grid-template-columns:1fr;gap:1.5rem}.module-art{height:208px}.module-layer{width:126px;height:126px}.quickstart{padding-block:2rem}}
+</style>
 <section class="hero"><div class="frame hero-inner">
   <div class="hero-copy">
-    <h1>达梦数据库<br><span>插件管理器</span></h1>
+    <div class="product-id">dameng-cli / dm</div><h1>达梦数据库<br><span>插件管理器</span></h1>
     <p>在 macOS、GNU/Linux 和 Windows x64（PowerShell 7）上安装、查询和升级达梦数据库插件。<br class="wide">支持 GitHub 源码、Release 和离线安装。</p>
-    <div class="actions"><a class="primary" href="{{ '/install.html' | relative_url }}">安装 dm <span aria-hidden="true">↓</span></a><a class="secondary" href="{{ '/guide.html' | relative_url }}">开发第一个插件 <span aria-hidden="true">→</span></a></div>
+    <div class="actions"><a class="primary" href="{{ '/install.html' | relative_url }}">安装 dm</a><a class="secondary" href="{{ '/guide.html' | relative_url }}">开发第一个插件</a></div>
   </div>
+  <div class="module-art" aria-hidden="true"><i class="module-layer" style="--offset:48px"></i><i class="module-layer" style="--offset:0px"></i><i class="module-layer" style="--offset:-48px">dm</i></div>
+</div></section>
+<section class="quickstart frame"><div><h2>安装与快速开始</h2>
+<details open><summary>macOS（Apple 芯片） / GNU/Linux</summary><pre><code>installer=$(curl -fsSL https://guangl.github.io/dameng-cli/install.sh) &amp;&amp; sh -c "$installer"
+export PATH="$HOME/.cargo/bin:$PATH"</code></pre></details>
+<details><summary>Windows x64 · PowerShell 7</summary><pre><code>$installer = Invoke-RestMethod https://guangl.github.io/dameng-cli/install.ps1
+&amp; ([scriptblock]::Create($installer))
+dm.exe --version</code></pre></details>
+<details><summary>通过 Cargo 安装</summary><pre><code>cargo install dameng-cli --locked</code></pre></details></div>
   <div class="terminal" aria-label="dm 命令示例">
     <div class="terminal-bar"><span><i></i> dm</span><span>~/plugins</span></div>
     <div class="terminal-body">
@@ -31,7 +64,7 @@ home: true
       <button type="button" aria-pressed="false" aria-controls="upgrade-screen">预览升级</button>
     </div>
   </div>
-</div></section>
+</section>
 <section class="frame manual" aria-labelledby="manual-title"><h2 id="manual-title">使用手册</h2>
   <div class="entries">
     <a href="{{ '/guide.html' | relative_url }}"><span class="symbol" aria-hidden="true">{}</span><h3>插件开发</h3><p>从 Rust 入口到五个协议字段，编译并验证你的第一个插件。</p><span class="arrow" aria-hidden="true">↗</span></a>
