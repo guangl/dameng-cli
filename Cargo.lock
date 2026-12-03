@@ -510,6 +510,7 @@ dependencies = [
  "duckdb",
  "flate2",
  "futures-util",
+ "libc",
  "log",
  "semver",
  "serde",

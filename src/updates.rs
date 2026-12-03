@@ -1,6 +1,7 @@
 use crate::blocking;
 use crate::catalog::{Catalog, GitBuild, Installed, SourceIndex};
 use crate::config::Config;
+use crate::diagnostics::outln;
 use crate::{install, release};
 use anyhow::{Context, Result, ensure};
 use duckdb::params;
@@ -301,14 +302,15 @@ pub async fn process(config: &Config, ids: Vec<String>, operation: Operation) ->
                 if let Some(count) = count.filter(|_| summarize) {
                     *count += 1;
                 } else {
-                    println!("{name}  {message}");
+                    outln!("{name}  {message}")?;
                 }
                 log::info!("{name} {message}");
             }
             Err(e) => {
                 failed += 1;
-                eprintln!("{name}  {e:#}");
-                log::error!("{name} {e:#}");
+                let message = crate::diagnostics::describe(&e);
+                log::error!("{name} {message}");
+                crate::diagnostics::stderr(format_args!("{name}  {message}"));
             }
         }
     }
@@ -322,14 +324,12 @@ pub async fn process(config: &Config, ids: Vec<String>, operation: Operation) ->
     .map(|(count, status)| format!("{count} 个{status}"))
     .collect();
     if !summary.is_empty() {
-        println!("{}", summary.join("，"));
+        outln!("{}", summary.join("，"))?;
     }
     ensure!(failed == 0, "{failed} 个插件处理失败");
     match operation {
-        Operation::Update => println!("已刷新插件索引"),
-        Operation::Upgrade { .. } if selected.is_empty() => {
-            println!("没有需要升级的插件")
-        }
+        Operation::Update => outln!("已刷新插件索引")?,
+        Operation::Upgrade { .. } if selected.is_empty() => outln!("没有需要升级的插件")?,
         _ => {}
     }
     Ok(())

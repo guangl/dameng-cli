@@ -33,3 +33,6 @@ serde = { version = "1", features = ["derive"] }
 tempfile = "3"
 toml = "1"
 clap_complete = { version = "4.6.12", features = ["unstable-dynamic"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

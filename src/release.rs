@@ -127,11 +127,14 @@ pub async fn lookup(repo: &str, tag: Option<&str>) -> Result<Release> {
         .output()
         .await
         .context("无法启动 curl")?;
-    ensure!(
-        out.status.success(),
-        "读取 {repo} Release 失败：{}",
-        String::from_utf8_lossy(&out.stderr).trim()
-    );
+    if !out.status.success() {
+        return Err(crate::diagnostics::CurlFailure(out.status)).with_context(|| {
+            format!(
+                "读取 {repo} Release 失败：{}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            )
+        });
+    }
     let release: Release =
         serde_json::from_slice(&out.stdout).context("无效的 GitHub Release 响应")?;
     ensure!(
@@ -143,15 +146,25 @@ pub async fn lookup(repo: &str, tag: Option<&str>) -> Result<Release> {
 
 async fn fetch_asset(repo: &str, asset: &Asset, dest: &Path) -> Result<()> {
     log::debug!("下载 Release 资源 {repo} {}", asset.name);
-    let status = curl(
+    let output = curl(
         &format!("{}/assets/{}", api(repo)?, asset.id),
         "Accept: application/octet-stream",
     )
     .stdout(Stdio::from(File::create(dest)?))
-    .status()
-    .await
-    .context("无法启动 curl")?;
-    ensure!(status.success(), "下载 {} 失败", asset.name);
+    .stderr(Stdio::piped())
+    .spawn()
+    .context("无法启动 curl")?
+    .wait_with_output()
+    .await?;
+    if !output.status.success() {
+        return Err(crate::diagnostics::CurlFailure(output.status)).with_context(|| {
+            format!(
+                "下载 {} 失败：{}",
+                asset.name,
+                String::from_utf8_lossy(&output.stderr).trim()
+            )
+        });
+    }
     Ok(())
 }
 

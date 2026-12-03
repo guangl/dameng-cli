@@ -1,6 +1,7 @@
 use crate::catalog::{self, Catalog, GitBuild, Source};
 use crate::cli::{Action, ConfigPath, InfoFormat};
 use crate::config::Config;
+use crate::diagnostics::outln;
 use crate::{blocking, discovery, dispatch, install, release, transfer, updates};
 use anyhow::{Context, Result, ensure};
 
@@ -8,7 +9,7 @@ pub fn overview(config: &Config, home: Option<&std::path::Path>) -> Result<()> {
     let items = Catalog::read(&config.data)?.list()?;
     let prefix = install::command_prefix(home);
     if items.is_empty() {
-        discovery::print_first_install(&prefix);
+        discovery::print_first_install(&prefix)?;
         return Ok(());
     }
     let mut names = std::collections::BTreeMap::new();
@@ -18,12 +19,13 @@ pub fn overview(config: &Config, home: Option<&std::path::Path>) -> Result<()> {
     for (info, _) in &items {
         let name = info.command_name();
         if names[name] > 1 || catalog::is_builtin(name) {
-            println!(
+            outln!(
                 "{}\t{}（执行名 {name} 重名，可用 {prefix} rename 改名）",
-                info.id, info.description
-            );
+                info.id,
+                info.description
+            )?;
         } else {
-            println!("{prefix} {name}\t{}", info.description);
+            outln!("{prefix} {name}\t{}", info.description)?;
         }
     }
     Ok(())
@@ -50,7 +52,7 @@ pub async fn execute(
                 )
             })
             .await?;
-            println!("{command}");
+            outln!("{command}")?;
         }
         Action::Config { path: Some(path) } => {
             let path = match path {
@@ -59,10 +61,10 @@ pub async fn execute(
                 ConfigPath::Data => &config.data,
                 ConfigPath::Log => &config.log_path,
             };
-            println!("{}", path.display());
+            outln!("{}", path.display())?;
         }
         Action::Config { path: None } => {
-            println!(
+            outln!(
                 "配置文件  {}\n插件目录  {}\n数据目录  {}\n插件数据库  {}\n日志文件  {}\n日志级别  {:?}",
                 config.path.display(),
                 config.plugins.display(),
@@ -70,7 +72,7 @@ pub async fn execute(
                 config.data.join(catalog::DATABASE).display(),
                 config.log_path.display(),
                 config.level
-            );
+            )?;
         }
         Action::Export {
             destination,
@@ -135,7 +137,7 @@ pub async fn execute(
                 .download(&repo, &target, tmp.path())
                 .await?;
             tmp.persist_noclobber(&output)?;
-            println!("已下载 {}", output.display());
+            outln!("已下载 {}", output.display())?;
         }
         Action::Update => updates::process(&config, Vec::new(), updates::Operation::Update).await?,
         Action::Upgrade { ids, dry_run } => {
@@ -210,8 +212,8 @@ pub async fn execute(
             let info = candidate
                 .publish(&config, origin, install::Publish::Install { replace })
                 .await?;
-            println!("已安装 {}", info.id);
-            install::print_example(&config, &info, home.as_deref());
+            outln!("已安装 {}", info.id)?;
+            install::print_example(&config, &info, home.as_deref())?;
         }
         Action::Rollback { selector } => {
             blocking(move || install::rollback(&config, &selector)).await?
@@ -219,28 +221,28 @@ pub async fn execute(
         Action::Remove { selector } => {
             let id = install::remove(&config, &selector).await?;
             log::info!("已移除 {id}");
-            println!("已移除 {id}");
+            outln!("已移除 {id}")?;
         }
         Action::Search { keywords } => {
             let items = Catalog::list_if_present(&config.data)?;
-            discovery::search(&keywords, &items, &install::command_prefix(home.as_deref()));
+            discovery::search(&keywords, &items, &install::command_prefix(home.as_deref()))?;
         }
         Action::List => {
             use std::io::{self, IsTerminal};
             let items = blocking(move || Catalog::read(&config.data)?.list()).await?;
-            println!("ID\t来源\t版本\t名称\t说明\t命令");
+            outln!("ID\t来源\t版本\t名称\t说明\t命令")?;
             if items.is_empty() && io::stdout().is_terminal() && io::stderr().is_terminal() {
                 discovery::print_getting_started();
             }
             for (p, origin) in items {
-                println!(
+                outln!(
                     "{}\t{origin}\t{}\t{}\t{}\t{}",
                     p.id,
                     p.version,
                     p.name,
                     p.description,
                     p.command_name()
-                );
+                )?;
             }
         }
         Action::Show {
@@ -253,15 +255,14 @@ pub async fn execute(
                 let installed = db.select_installed(&selector)?;
                 let id = &installed.info.id;
                 let path = config.plugins.join(installed.executable);
-                ensure!(
-                    path.is_file(),
-                    "找不到 {id} 的可执行文件 {}",
-                    path.display()
-                );
+                install::require_program(
+                    &path,
+                    format_args!("找不到 {id} 的可执行文件 {}", path.display()),
+                )?;
                 Ok(path)
             })
             .await?;
-            println!("{}", path.display());
+            outln!("{}", path.display())?;
         }
         Action::Show {
             selector,
@@ -278,8 +279,10 @@ pub async fn execute(
                 info.insert("release_tag".into(), tag.into());
             }
             match format {
-                InfoFormat::Toml => print!("{}", toml::to_string_pretty(&info)?),
-                InfoFormat::Json => println!("{}", serde_json::to_string_pretty(&info)?),
+                InfoFormat::Toml => {
+                    crate::diagnostics::output(format_args!("{}", toml::to_string_pretty(&info)?))?
+                }
+                InfoFormat::Json => outln!("{}", serde_json::to_string_pretty(&info)?)?,
             }
         }
     }
