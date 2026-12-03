@@ -1,11 +1,15 @@
+use std::collections::BTreeMap;
+
 use anyhow::Result;
+use duckdb::types::Value;
 use duckdb::{Connection, OptionalExt, Row, params};
 
 use super::{Catalog, GitBuild, Installed, PluginInfo, Source, SourceIndex, validate_id};
 
 // These projections define the positional layout used by the row decoders below.
-const INFO: &str = "id, api_version, name, description, version, capabilities, local_command";
-const SOURCE_COLUMNS: &str = "source, executable, revision, package, bin, checked_at, latest, release_tag, legacy_id, legacy_data_dir";
+pub(super) const INFO: &str =
+    "id, api_version, name, description, version, capabilities, local_command";
+pub(super) const SOURCE_COLUMNS: &str = "source, executable, revision, package, bin, checked_at, latest, release_tag, legacy_id, legacy_data_dir";
 
 fn info_row(r: &Row<'_>) -> duckdb::Result<PluginInfo> {
     Ok(PluginInfo {
@@ -21,7 +25,7 @@ fn info_row(r: &Row<'_>) -> duckdb::Result<PluginInfo> {
     })
 }
 
-fn installed_row(r: &Row<'_>) -> duckdb::Result<Installed> {
+pub(super) fn installed_row(r: &Row<'_>) -> duckdb::Result<Installed> {
     let build = match r.get::<_, Option<String>>(9)? {
         Some(revision) => Some(GitBuild {
             revision,
@@ -61,8 +65,8 @@ impl Installed {
             "INSERT OR REPLACE INTO plugins (
                 id, api_version, name, description, version, origin, source, executable,
                 revision, package, bin, checked_at, latest, release_tag, capabilities,
-                legacy_id, legacy_data_dir, local_command
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                legacy_id, legacy_data_dir, local_command, declared_command
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )?;
         statement.execute(params![
             info.id,
@@ -83,6 +87,7 @@ impl Installed {
             self.legacy_id,
             self.legacy_data_dir,
             info.local_command,
+            info.capabilities.command,
         ])?;
         Ok(())
     }
@@ -99,6 +104,20 @@ impl Catalog {
 
     pub fn installed(&self, id: &str) -> Result<Option<Installed>> {
         read_install(&self.conn, "plugins", id)
+    }
+
+    pub fn installed_by_ids(&self, ids: Vec<String>) -> Result<BTreeMap<String, Installed>> {
+        let ids = Value::List(ids.into_iter().map(Value::Text).collect());
+        let mut query = self.conn.prepare(&format!(
+            "SELECT {INFO}, {SOURCE_COLUMNS} FROM plugins WHERE id IN (SELECT unnest(?))"
+        ))?;
+        let mut installed = BTreeMap::new();
+        for row in query.query_map([ids], installed_row)? {
+            let item = row?;
+            item.validate()?;
+            installed.insert(item.info.id.clone(), item);
+        }
+        Ok(installed)
     }
 
     // Rotate the recovery record inside the caller's catalog transaction.

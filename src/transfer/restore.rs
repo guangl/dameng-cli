@@ -9,7 +9,7 @@ use crate::catalog::{Catalog, Installed, PluginInfo, Source};
 use crate::config::Config;
 use crate::diagnostics::outln;
 use crate::install::{self, Candidate};
-use crate::{checksum, discovery};
+use crate::{blocking, checksum, discovery};
 
 struct PreparedRestore {
     candidate: Candidate,
@@ -43,13 +43,17 @@ impl RestoreName {
 struct RestorePlan {
     pending: Vec<PreparedRestore>,
     renames: BTreeMap<String, Rename>,
+    unchanged: BTreeMap<String, String>,
 }
 
 impl RestorePlan {
-    fn keep_installed(&mut self, id: &str, rename: Option<(&Installed, &String)>) -> Result<()> {
-        if let Some((old, name)) = rename {
+    fn keep_installed(&mut self, old: &Installed, rename: Option<&String>) -> Result<()> {
+        let id = &old.info.id;
+        if let Some(name) = rename {
             self.renames
                 .insert(id.to_owned(), (old.clone(), name.clone()));
+        } else {
+            self.unchanged.insert(id.clone(), old.executable.clone());
         }
         outln!("{id} 已安装")
     }
@@ -58,16 +62,17 @@ impl RestorePlan {
         &mut self,
         config: &Config,
         input: &RestoreInput<'_>,
-        entry: Entry,
-        relative_path: &str,
+        (entry, relative_path): (Entry, String),
+        previous: Option<Installed>,
         same_target: bool,
         replace: bool,
     ) -> Result<()> {
-        let previous = Catalog::lookup(&config.data, &entry.id).await?;
-        let rename = previous
-            .as_ref()
-            .zip(entry.local_command.as_ref())
-            .filter(|(old, name)| old.info.local_command.as_ref() != Some(name));
+        let rename = previous.as_ref().and_then(|old| {
+            entry
+                .local_command
+                .as_ref()
+                .filter(|name| old.info.local_command.as_ref() != Some(*name))
+        });
         ensure!(
             rename.is_none() || replace,
             "{} 的本地命令名与清单不同，需要 --replace",
@@ -82,11 +87,11 @@ impl RestorePlan {
                 checksum::verify(&bundle.join("plugins").join(relative_path), &entry.sha256)
                     .await?;
             }
-            return self.keep_installed(&entry.id, rename);
+            return self.keep_installed(old, rename);
         }
 
         let (mut candidate, actual_origin) = input
-            .prepare(config, &entry, relative_path, same_target)
+            .prepare(config, &entry, &relative_path, same_target)
             .await?;
         let legacy_id = if entry.legacy_id.as_ref() == Some(&candidate.info.id) {
             Some(std::mem::replace(&mut candidate.info.id, entry.id.clone()))
@@ -108,7 +113,7 @@ impl RestorePlan {
                 && installed.is_file()
                 && candidate.same_binary(&installed).await?
             {
-                return self.keep_installed(&entry.id, rename);
+                return self.keep_installed(old, rename);
             }
             ensure!(replace, "{} 已安装且与清单不同，需要 --replace", entry.id);
         }
@@ -119,6 +124,20 @@ impl RestorePlan {
             previous,
             legacy_id,
         });
+        Ok(())
+    }
+
+    async fn recheck_unchanged(&self, config: &Config) -> Result<()> {
+        if self.unchanged.is_empty() {
+            return Ok(());
+        }
+        let current = snapshot(config, self.unchanged.keys().cloned().collect()).await?;
+        for (id, executable) in &self.unchanged {
+            ensure!(
+                current.get(id).is_some_and(|p| p.executable == *executable),
+                "{id} 已被其他进程修改，请重新检查"
+            );
+        }
         Ok(())
     }
 
@@ -205,6 +224,11 @@ impl RestorePlan {
     }
 }
 
+async fn snapshot(config: &Config, ids: Vec<String>) -> Result<BTreeMap<String, Installed>> {
+    let data = config.data.clone();
+    blocking(move || Catalog::read(&data)?.installed_by_ids(ids)).await
+}
+
 pub async fn restore(
     config: &Config,
     input: RestoreInput<'_>,
@@ -212,17 +236,29 @@ pub async fn restore(
     home: Option<&Path>,
 ) -> Result<()> {
     let manifest = RestoreManifest::read(&input).await?;
+    if manifest.entries.is_empty() {
+        return Ok(());
+    }
+    let batched = manifest.entries.len() > 1;
+    let ids = manifest.entries.iter().map(|(e, _)| e.id.clone()).collect();
+    let mut installed = snapshot(config, ids).await?;
     let mut plan = RestorePlan::default();
-    for (entry, relative_path) in manifest.entries {
+    for record in manifest.entries {
+        let previous = installed.remove(&record.0.id);
         plan.add(
             config,
             &input,
-            entry,
-            &relative_path,
+            record,
+            previous,
             manifest.same_target,
             replace,
         )
         .await?;
+    }
+    if batched {
+        // Preparation may run plugin code after the snapshot. Stage and rename
+        // recheck changed entries themselves. validate_commands checks requested aliases.
+        plan.recheck_unchanged(config).await?;
     }
     plan.apply(config, &manifest.aliases, home).await
 }

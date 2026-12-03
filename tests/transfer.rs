@@ -294,7 +294,7 @@ fn migrates_v2_rows_and_their_update_state() {
     assert!(run(dir, dir, dir, &["list"], true).contains("@test/sample\tgithub\t1"));
     let db = duckdb::Connection::open(&filename).unwrap();
     let ok: bool = db.query_row("SELECT release_tag IS NULL AND revision='prev' AND package='pkg' AND bin='bin'
-        AND checked_at=123 AND latest='next' AND (SELECT schema_version FROM dm_catalog_meta)=9 FROM plugins",
+        AND checked_at=123 AND latest='next' AND (SELECT schema_version FROM dm_catalog_meta)=10 FROM plugins",
         [], |r| r.get(0)).unwrap();
     assert!(ok);
 }
@@ -463,7 +463,7 @@ fn every_dispatch_rejects_collisions_even_with_an_old_preference() {
     }
     {
         let db = duckdb::Connection::open(dir.join("plugins.duckdb")).unwrap();
-        db.execute_batch("DROP TABLE previous_plugins; CREATE TABLE command_preferences(command VARCHAR PRIMARY KEY, plugin_id VARCHAR NOT NULL);
+        db.execute_batch("ALTER TABLE plugins DROP COLUMN declared_command; DROP TABLE previous_plugins; CREATE TABLE command_preferences(command VARCHAR PRIMARY KEY, plugin_id VARCHAR NOT NULL);
             INSERT INTO command_preferences VALUES ('scan','@alice/tool'); UPDATE dm_catalog_meta SET schema_version=7").unwrap();
     }
     for _ in 0..2 {
@@ -510,7 +510,7 @@ fn local_renames_survive_upgrades_and_resolve_collisions() {
     // Reopen a v6 catalog with an existing preference.
     {
         let db = duckdb::Connection::open(dir.join("plugins.duckdb")).unwrap();
-        db.execute_batch("ALTER TABLE plugins DROP COLUMN local_command; DROP TABLE previous_plugins; CREATE TABLE command_preferences(command VARCHAR PRIMARY KEY, plugin_id VARCHAR NOT NULL); INSERT INTO command_preferences VALUES ('scan','@alice/tool'); UPDATE dm_catalog_meta SET schema_version=6").unwrap();
+        db.execute_batch("ALTER TABLE plugins DROP COLUMN declared_command; ALTER TABLE plugins DROP COLUMN local_command; DROP TABLE previous_plugins; CREATE TABLE command_preferences(command VARCHAR PRIMARY KEY, plugin_id VARCHAR NOT NULL); INSERT INTO command_preferences VALUES ('scan','@alice/tool'); UPDATE dm_catalog_meta SET schema_version=6").unwrap();
     }
     assert!(call(&["scan", "--dameng-plugin-info"], true).contains(alice));
     for name in ["scan", "help", "up", "install", "../bad"] {
@@ -1241,13 +1241,50 @@ fn migrates_v8_with_no_rollback_until_first_replacement() {
     call(&["install", "plugin"], true);
     duckdb::Connection::open(dir.join("plugins.duckdb"))
         .unwrap()
-        .execute_batch("DROP TABLE previous_plugins; UPDATE dm_catalog_meta SET schema_version=8")
+        .execute_batch("ALTER TABLE plugins DROP COLUMN declared_command; DROP TABLE previous_plugins; UPDATE dm_catalog_meta SET schema_version=8")
         .unwrap();
     assert!(call(&["rollback", id], false).contains("没有可回退"));
     script(&dir.join("plugin"), &plugin(id, "2"));
     call(&["upgrade", id], true);
     call(&["rollback", id], true);
     assert!(call(&["show", id], true).contains("version = \"1\""));
+}
+
+#[test]
+fn v9_migration_preserves_declared_commands_for_dispatch_and_rollback() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let call = |args: &[&str]| run(dir, dir, dir, args, true);
+    let id = "@test/tool";
+    for (version, command) in [("1", "old-name"), ("2", "new-name")] {
+        script(
+            &dir.join("program"),
+            &format!("{}echo 'command = \"{command}\"'\n", plugin(id, version)),
+        );
+        call(&["install", "--replace", "program"]);
+    }
+    let path = dir.join("plugins.duckdb");
+    let downgrade = duckdb::Connection::open(&path).unwrap();
+    downgrade
+        .execute_batch(
+            "ALTER TABLE plugins DROP COLUMN declared_command;
+             ALTER TABLE previous_plugins DROP COLUMN declared_command;
+             UPDATE dm_catalog_meta SET schema_version=9",
+        )
+        .unwrap();
+    drop(downgrade);
+    assert!(call(&["new-name", "--dameng-plugin-info"]).contains("version = \"2\""));
+    let db = duckdb::Connection::open(&path).unwrap();
+    assert_eq!(
+        db.query_row("SELECT declared_command FROM previous_plugins", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap(),
+        "old-name"
+    );
+    drop(db);
+    call(&["rollback", "new-name"]);
+    assert!(call(&["old-name", "--dameng-plugin-info"]).contains("version = \"1\""));
 }
 
 #[test]
@@ -1383,6 +1420,34 @@ fn offline_restore_swaps_aliases_when_replacing_binaries() {
             "{info}"
         );
     }
+}
+
+#[test]
+fn offline_restore_rechecks_a_skipped_plugin_replaced_during_preparation() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let source = dir.join("source");
+    let dest = dir.join("restored");
+    let call = |home: &Path, args: &[&str], ok| run(home, dir, dir, args, ok);
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_dm"), dir.join("dm")).unwrap();
+    let probe = plugin("@test/first", "1").replace(
+        "#!/bin/sh",
+        "#!/bin/sh\nif [ -f replacement ]; then dm install --replace replacement >/dev/null || exit 1; fi",
+    );
+    script(&dir.join("first"), &probe);
+    script(&dir.join("kept"), &plugin("@test/kept", "1"));
+    call(&source, &["install", "first"], true);
+    call(&source, &["install", "kept"], true);
+    call(&source, &["export", "--bundle", "kit"], true);
+    call(&dest, &["install", "kept"], true);
+
+    // Probing the first entry replaces the second. Its old executable still
+    // exists for rollback and matches the bundle digest.
+    script(&dir.join("replacement"), &plugin("@test/kept", "2"));
+    let error = call(&dest, &["install", "--offline", "kit"], false);
+    assert!(error.contains("@test/kept 已被其他进程修改"), "{error}");
+    assert!(call(&dest, &["show", "@test/first"], false).contains("找不到已安装的插件"));
+    assert!(call(&dest, &["kept", "--dameng-plugin-info"], true).contains("version = \"2\""));
 }
 
 #[test]

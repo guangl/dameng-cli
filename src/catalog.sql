@@ -7,6 +7,7 @@ CREATE TABLE plugins (
     api_version UINTEGER NOT NULL,
     name VARCHAR NOT NULL,
     local_command VARCHAR,
+    declared_command VARCHAR,
     description VARCHAR NOT NULL,
     version VARCHAR NOT NULL,
     origin VARCHAR NOT NULL CHECK (origin IN ('github', 'file', 'release')),

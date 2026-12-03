@@ -7,9 +7,9 @@ use anyhow::{Context, Result, ensure};
 use duckdb::{Connection, params};
 use serde::Deserialize;
 
-use super::{Installed, migrate_id};
+use super::{Installed, migrate_id, model::Capabilities};
 
-const SCHEMA_VERSION: u32 = 9;
+const SCHEMA_VERSION: u32 = 10;
 const CREATE_HISTORY: &str = "CREATE TABLE previous_plugins AS SELECT * FROM plugins LIMIT 0";
 pub(super) const LEGACY_CATALOG: &str = "catalog-v2.toml";
 
@@ -44,13 +44,14 @@ pub(super) fn migrate(conn: &mut Connection, dir: &Path) -> Result<()> {
     }
     let tx = conn.transaction()?;
     match version {
-        Some(old @ 5..=8) => {
+        Some(old @ 5..=9) => {
             if old < 7 {
                 tx.execute_batch("ALTER TABLE plugins ADD COLUMN local_command VARCHAR")?;
             }
             if (6..=7).contains(&old) {
                 tx.execute_batch("DROP TABLE command_preferences")?;
             }
+            tx.execute_batch("ALTER TABLE plugins ADD COLUMN declared_command VARCHAR")?;
             tx.execute(
                 "UPDATE dm_catalog_meta SET schema_version=?",
                 [SCHEMA_VERSION],
@@ -70,8 +71,41 @@ pub(super) fn migrate(conn: &mut Connection, dir: &Path) -> Result<()> {
         }
         Some(version) => anyhow::bail!("不支持插件数据库结构版本 {version}"),
     }
-    tx.execute_batch(CREATE_HISTORY)?;
+    if version.is_some() {
+        backfill_declared_commands(&tx, "plugins")?;
+    }
+    if version == Some(9) {
+        tx.execute_batch("ALTER TABLE previous_plugins ADD COLUMN declared_command VARCHAR")?;
+        backfill_declared_commands(&tx, "previous_plugins")?;
+    } else {
+        tx.execute_batch(CREATE_HISTORY)?;
+    }
     tx.commit()?;
+    Ok(())
+}
+
+fn backfill_declared_commands(conn: &Connection, table: &str) -> Result<()> {
+    conn.execute_batch("CREATE TEMP TABLE declared_commands(id VARCHAR, command VARCHAR)")?;
+    {
+        let mut query = conn.prepare(&format!(
+            "SELECT id, capabilities FROM {table} WHERE capabilities <> ''"
+        ))?;
+        let mut rows = query.query([])?;
+        let mut commands = conn.appender("declared_commands")?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let capabilities: Capabilities = toml::from_str(&row.get::<_, String>(1)?)
+                .with_context(|| format!("无法迁移 {table} 中 {id} 的插件元数据"))?;
+            if let Some(command) = capabilities.command {
+                commands.append_row(params![id, command])?;
+            }
+        }
+        commands.flush()?;
+    }
+    conn.execute_batch(&format!(
+        "UPDATE {table} p SET declared_command=c.command FROM declared_commands c WHERE p.id=c.id;
+         DROP TABLE declared_commands"
+    ))?;
     Ok(())
 }
 

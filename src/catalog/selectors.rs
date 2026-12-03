@@ -6,6 +6,7 @@ use clap::{Command, CommandFactory};
 use duckdb::params;
 
 use super::model::validate_command;
+use super::records::{INFO, SOURCE_COLUMNS, installed_row};
 use super::{Catalog, Installed, PluginInfo, validate_id};
 
 pub fn is_builtin(name: &str) -> bool {
@@ -23,23 +24,20 @@ pub fn validate_local_command(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn command_owners<'a>(plugins: &'a [(PluginInfo, String)], name: &str) -> Vec<&'a str> {
-    plugins
-        .iter()
-        .filter(|(info, _)| info.command_name() == name)
-        .map(|(info, _)| info.id.as_str())
-        .collect()
-}
+// Keep the precedence in sync with PluginInfo::command_name.
+const COMMAND_NAME: &str =
+    "coalesce(local_command, declared_command, substr(id, strpos(id, '/') + 1))";
 
 impl Catalog {
     pub fn check_local_command(&self, id: &str, name: &str) -> Result<()> {
         validate_local_command(name)?;
-        if let Some((other, _)) = self
-            .list()?
-            .into_iter()
-            .find(|(info, _)| info.id != id && info.command_name() == name)
-        {
-            anyhow::bail!("命令名 {name} 已被 {} 使用", other.id);
+        let other: Option<String> = self.conn.query_row(
+            &format!("SELECT min(id) FROM plugins WHERE id <> ? AND {COMMAND_NAME} = ?"),
+            [id, name],
+            |r| r.get(0),
+        )?;
+        if let Some(other) = other {
+            anyhow::bail!("命令名 {name} 已被 {other} 使用");
         }
         Ok(())
     }
@@ -49,14 +47,14 @@ impl Catalog {
             return self.check_local_command(&incoming.id, alias);
         }
         let name = incoming.command_name();
-        if let Some((owner, _)) = self
-            .list()?
-            .into_iter()
-            .find(|(info, _)| info.id != incoming.id && info.local_command.as_deref() == Some(name))
-        {
+        let owner: Option<String> = self.conn.query_row(
+            "SELECT min(id) FROM plugins WHERE id <> ? AND local_command = ?",
+            [&incoming.id, name],
+            |r| r.get(0),
+        )?;
+        if let Some(owner) = owner {
             anyhow::bail!(
-                "命令名 {name} 已被 {} 用作本地命令，无法恢复 {}",
-                owner.id,
+                "命令名 {name} 已被 {owner} 用作本地命令，无法恢复 {}",
                 incoming.id
             );
         }
@@ -94,34 +92,12 @@ impl Catalog {
     }
 
     pub fn resolve_command(&self, selector: &str) -> Result<Option<Installed>> {
-        let scoped = selector.starts_with('@');
-        if scoped {
+        if selector.starts_with('@') {
             validate_id(selector)?;
         } else {
             validate_command(selector)?;
         }
-
-        let plugins = self.list()?;
-        let command = if scoped {
-            let Some((info, _)) = plugins.iter().find(|(info, _)| info.id == selector) else {
-                return Ok(None);
-            };
-            info.command_name()
-        } else {
-            selector
-        };
-        let ids = command_owners(&plugins, command);
-        match ids.as_slice() {
-            [] => Ok(None),
-            [id] if !is_builtin(command) => self.installed(id),
-            [id] => anyhow::bail!(
-                "插件 {id} 的执行名 {command} 与 dm 内置命令重名，请先运行 dm rename {id} <新命令名>"
-            ),
-            [first, ..] => anyhow::bail!(
-                "多个插件使用执行名 {command}：{}。请先用 dm rename {first} <新命令名> 改名，直到执行名唯一。",
-                ids.join("、")
-            ),
-        }
+        self.lookup_command(selector, true)
     }
 
     /// Management selectors address an explicit ID even if its execution name collides.
@@ -129,17 +105,49 @@ impl Catalog {
         let plugin = if selector.starts_with('@') {
             self.installed(selector)?
         } else {
-            let plugins = self.list()?;
-            let matches = command_owners(&plugins, selector);
-            match matches.as_slice() {
-                [] => None,
-                [id] => self.installed(id)?,
-                _ => anyhow::bail!(
-                    "命令名 {selector} 对应多个插件，请指定完整 ID：{}",
-                    matches.join("、")
-                ),
-            }
+            self.lookup_command(selector, false)?
         };
         plugin.with_context(|| format!("找不到已安装的插件 {selector}"))
+    }
+
+    fn lookup_command(&self, selector: &str, for_execution: bool) -> Result<Option<Installed>> {
+        // A scoped invocation must check all owners of that plugin's effective name, too.
+        let target = if selector.starts_with('@') {
+            format!("(SELECT {COMMAND_NAME} FROM plugins WHERE id = ?)")
+        } else {
+            "?".into()
+        };
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {INFO}, {SOURCE_COLUMNS} FROM plugins WHERE {COMMAND_NAME} = {target}"
+        ))?;
+        let mut rows = stmt.query([selector])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        let plugin = installed_row(row)?;
+        let command = plugin.info.command_name();
+        if let Some(other) = rows.next()? {
+            let mut ids = vec![plugin.info.id.clone(), other.get(0)?];
+            while let Some(row) = rows.next()? {
+                ids.push(row.get(0)?);
+            }
+            ids.sort_unstable();
+            let owners = ids.join("、");
+            if for_execution {
+                anyhow::bail!(
+                    "多个插件使用执行名 {command}：{owners}。请先用 dm rename {} <新命令名> 改名，直到执行名唯一。",
+                    ids[0]
+                );
+            }
+            anyhow::bail!("命令名 {selector} 对应多个插件，请指定完整 ID：{owners}");
+        }
+        if for_execution && is_builtin(command) {
+            let id = &plugin.info.id;
+            anyhow::bail!(
+                "插件 {id} 的执行名 {command} 与 dm 内置命令重名，请先运行 dm rename {id} <新命令名>"
+            );
+        }
+        plugin.validate()?;
+        Ok(Some(plugin))
     }
 }
