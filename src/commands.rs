@@ -111,6 +111,7 @@ pub async fn execute(
         }
         Action::Download {
             release: repo,
+            tag,
             target,
             output,
         } => {
@@ -132,7 +133,7 @@ pub async fn execute(
                 repo
             };
             let tmp = tempfile::NamedTempFile::new_in(transfer::parent(&output))?;
-            release::lookup(&repo, None)
+            release::lookup(&repo, tag.as_deref())
                 .await?
                 .download(&repo, &target, tmp.path())
                 .await?;
@@ -147,6 +148,7 @@ pub async fn execute(
             file,
             github,
             release,
+            tag,
             offline,
             local_command,
             rev,
@@ -166,7 +168,7 @@ pub async fn execute(
             let (mut candidate, origin) = if let Some(id) = requested_id {
                 let repo = release::repo_for_id(id)?;
                 let (candidate, origin) =
-                    release::prepare(&config.plugins, repo, None, None).await?;
+                    release::prepare(&config.plugins, repo, tag.as_deref(), None).await?;
                 ensure!(
                     candidate.info.id == id,
                     "请求安装 {id}，但 {repo} 发布的插件 ID 为 {}",
@@ -174,7 +176,7 @@ pub async fn execute(
                 );
                 (candidate, origin)
             } else if let Some(repo) = release {
-                release::prepare(&config.plugins, &repo, None, None).await?
+                release::prepare(&config.plugins, &repo, tag.as_deref(), None).await?
             } else if let Some(repo) = github {
                 let url = install::github_url(&repo)?;
                 let revision = match &rev {
@@ -197,6 +199,11 @@ pub async fn execute(
                 )
             } else {
                 let input = file.context("需要插件文件或 --github")?;
+                ensure!(
+                    tag.is_none(),
+                    "{} 按本地路径处理，无法使用 --tag。要安装指定 Release，请使用完整插件 ID 或 --release OWNER/REPO",
+                    input.display()
+                );
                 let file = input.canonicalize().with_context(|| {
                     format!(
                         "无法打开本地文件 {}。用 dm search 查看可安装的插件",

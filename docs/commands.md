@@ -8,7 +8,7 @@ title: dm 命令与参数
 
 `dm [--home DIR] [--log-level LEVEL] [命令]`。直接输入 `dm` 可查看命令和用途。空列表会提示如何安装第一个插件。尖括号表示必填值，方括号表示可省略，示例中的 `OWNER/REPO` 和 `COMMIT` 需要换成具体仓库和提交。
 
-短名安装、首次运行的安装示例和按安装状态显示的搜索结果适用于 v0.2.3 及更高版本。使用 v0.2.2 时请用完整 ID 安装，例如 `dm install @guangl/sqllog2db`。
+短名安装、首次运行的安装示例和按安装状态显示的搜索结果适用于 v0.2.3 及更高版本。使用 v0.2.2 时请用完整 ID 安装，例如 `dm install @guangl/sqllog2db`。指定插件 Release 标签需要使用 `dm help install` 中列出 `--tag` 的版本。
 
 | 命令 | 参数和行为 |
 | --- | --- |
@@ -18,11 +18,11 @@ title: dm 命令与参数
 | `dm list` | 列出已安装的插件，显示 ID、来源类别、版本、名称、说明和执行命令。 |
 | `dm search [关键词 ...]` | 在随管理器发布的插件目录中按用途、ID、仓库名或关键词搜索，多个词须全部匹配。省略关键词列出全部条目，未安装时显示安装命令，已安装时显示本机帮助命令。执行名冲突时提示用完整 ID 查看详情。可离线查询。 |
 | `dm show <执行名或完整 ID> [--format toml\|json]` | 输出插件身份、安装来源及已声明的配置和钩子。默认格式为 TOML。 |
-| `dm install <短名或完整 ID> [--as 命令名] [--replace]` | 例：`dm install sqllog2db`。同名本地文件优先，目录短名重名时须指定完整 ID。安装对应 GitHub 仓库的最新 Release 并核对插件 ID。默认仓库为 `作者名/插件名`，`@guangl/dm-database-upgrade-remind` 和 `@guangl/sqllog2db` 分别对应 `guangl/dm-database-upgrade-remind` 和 `guangl/dm-database-sqllog2db`。 |
+| `dm install <短名或完整 ID> [--tag TAG] [--as 命令名] [--replace]` | 例：`dm install sqllog2db`。同名本地文件优先，目录短名重名时须指定完整 ID。安装对应仓库指定的 Release 并核对插件 ID，省略标签时获取最新 Release。默认仓库为 `作者名/插件名`，`@guangl/dm-database-upgrade-remind` 和 `@guangl/sqllog2db` 分别对应 `guangl/dm-database-upgrade-remind` 和 `guangl/dm-database-sqllog2db`。 |
 | `dm install <FILE> [--replace]` | 复制当前平台的插件可执行文件，调用其元数据入口，并以插件返回的 ID 登记。 |
 | `dm install --github <OWNER/REPO> [--rev COMMIT] [--package PACKAGE] [--bin BIN] [--replace]` | 通过 Cargo 从 GitHub 编译并安装一个插件。 |
-| `dm install --release OWNER/REPO [--replace]` | 从公开仓库最新 Release 安装当前平台的插件，使用系统 curl。|
-| `dm download --release <仓库或插件> [--target TRIPLE] --output FILE` | 支持仓库、完整 ID 和已安装插件的本机执行名。将校验后的插件可执行文件写到新文件，可为另一平台下载。 |
+| `dm install --release OWNER/REPO [--tag TAG] [--replace]` | 用 curl 从公开仓库下载本机程序，省略标签时安装最新 Release。 |
+| `dm download --release <仓库或插件> [--tag TAG] [--target TRIPLE] --output FILE` | 支持仓库、完整 ID 和已安装插件的本机执行名。将校验后的插件可执行文件写到新文件，可为另一平台下载。 |
 | `dm export FILE` | 将全部已安装插件导出为 TOML 清单。 |
 | `dm restore FILE [--files-dir DIR] [--replace]` | 按记录的 Git 提交、Release 标签或本地来源恢复。`--files-dir` 指定本地来源文件目录，相对路径为 `@作者名/插件名`。 |
 | `dm export --bundle DIR` | 在新目录中写入管理器、清单、插件可执行文件和 SHA256SUMS。 |
@@ -46,6 +46,7 @@ Release 安装和下载优先匹配目标三元组。仅在 `aarch64-unknown-lin
 | 顶层及管理子命令 | `-h, --help` | 显示当前命令的用法并退出。 |
 | 顶层 | `-V, --version` | 显示管理器版本。插件版本用 `show <执行名或完整 ID>` 查看。 |
 | `install` | `<文件路径、短名或完整 ID>`、`--github <仓库>`、`--release <仓库>`、`--offline <目录>` | 四种来源选择一种。仓库接受 `OWNER/REPO`、GitHub HTTPS 地址及其 `.git` 形式。 |
+| Release 安装和下载 | `--tag <TAG>` | 按仓库发布的标签选版本，如 `dm install @guangl/sqllog2db --tag v4.0.0`。省略时选最新 Release。`dm show` 可核对已安装的标签，后续 `dm upgrade` 仍跟踪最新 Release。 |
 | GitHub 安装 | `--rev <COMMIT>` | 固定到指定提交，建议使用完整 SHA。省略则跟踪默认分支的 HEAD。 |
 | GitHub 安装 | `--package <PACKAGE>` | 指定 Cargo 工作区中的包名，取自该包的 `Cargo.toml`。 |
 | GitHub 安装 | `--bin <BIN>` | 指定 Cargo 二进制目标名，适用于一个包提供多个程序。最终需要选出一个程序。 |
