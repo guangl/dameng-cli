@@ -16,6 +16,17 @@ dm install sqllog2db
 dm sqllog2db --help
 ```
 
+在 **Windows x64 的 PowerShell 7** 中，选择包含 `dm-x86_64-pc-windows-msvc.exe` 的 Release。安装脚本会校验 SHA-256，并将 `dm.exe` 安装到当前用户的 `.cargo\bin` 目录。
+
+```powershell
+$installer = Invoke-RestMethod https://guangl.github.io/dameng-cli/install.ps1
+& ([scriptblock]::Create($installer))
+dm.exe --version
+dm.exe list
+```
+
+v0.2.3 及更早的 Release 没有 Windows 发行文件。从当前源码安装见[安装指南](docs/install.md#windows-x64-powershell-7)，Tab 补全见[PowerShell 7 命令说明](docs/commands.md#powershell-7)。
+
 运行 `dm search` 可查看可安装的插件，`dm list` 可查看本机安装的插件 ID、版本和来源。使用 Cargo 的用户也可以运行 `cargo install dameng-cli --locked` 安装管理器。
 
 | 使用场景 | 文档 |

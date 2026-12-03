@@ -303,6 +303,13 @@ impl Release {
     }
 }
 
+#[cfg(windows)]
+fn windows_tar() -> Result<std::path::PathBuf> {
+    // Git for Windows can put GNU tar ahead of the system's ZIP-capable bsdtar.
+    let root = std::env::var_os("SystemRoot").context("无法定位 Windows 系统目录")?;
+    Ok(Path::new(&root).join("System32").join("tar.exe"))
+}
+
 // Read only the named executable. Never extract archive paths into the filesystem.
 async fn extract(archive: &Path, zip: bool, folder: &str, binary: &str, dest: &Path) -> Result<()> {
     let binary = binary.to_owned();
@@ -312,22 +319,30 @@ async fn extract(archive: &Path, zip: bool, folder: &str, binary: &str, dest: &P
         name == binary || name == nested
     };
     if zip {
-        let names = Command::new("unzip")
+        #[cfg(windows)]
+        let (tool, list, extract) = (windows_tar()?, "-tf", "-xOf");
+        #[cfg(not(windows))]
+        let (tool, list, extract) = (Path::new("unzip"), "-Z1", "-p");
+        let names = Command::new(tool.as_os_str())
             .kill_on_drop(true)
-            .arg("-Z1")
+            .arg(list)
             .arg(archive)
             .output()
             .await
-            .context("读取 ZIP 需要 unzip")?;
+            .with_context(|| format!("读取 ZIP 需要 {}", tool.display()))?;
         ensure!(names.status.success(), "读取 ZIP 目录失败");
-        let listing = std::str::from_utf8(&names.stdout)?;
+        // The expected executable is ASCII. A localized filename elsewhere in
+        // the ZIP can use the Windows console code page.
+        let listing = String::from_utf8_lossy(&names.stdout);
         let mut names = listing.lines().filter(|n| matches(n));
         let member = names.next().context("ZIP 缺少插件程序")?;
         ensure!(names.next().is_none(), "ZIP 中插件程序重复");
-        let status = Command::new("unzip")
+        let mut cmd = Command::new(tool.as_os_str());
+        cmd.arg(extract).arg(archive);
+        #[cfg(windows)]
+        cmd.args(["--no-recursion", "--"]);
+        let status = cmd
             .kill_on_drop(true)
-            .arg("-p")
-            .arg(archive)
             .arg(member)
             .stdout(Stdio::from(File::create(dest)?))
             .status()
@@ -374,4 +389,44 @@ pub async fn prepare(
         release_tag: Some(release.tag_name),
     };
     Ok((candidate, origin))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[tokio::test]
+    async fn windows_tar_reads_only_the_named_zip_member() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        fs::create_dir(dir.join("sample-v1")).unwrap();
+        fs::write(dir.join("sample-v1/sample.exe"), [0, 10, 13, 255]).unwrap();
+        fs::write(dir.join("sample.exe"), "another binary").unwrap();
+        let archive = dir.join("plugin release.zip");
+        let dest = dir.join("download.exe");
+        for duplicate in [false, true] {
+            let mut tar = Command::new(windows_tar().unwrap());
+            tar.current_dir(dir)
+                .args(["-caf"])
+                .arg(&archive)
+                .arg("sample-v1");
+            if duplicate {
+                tar.arg("sample.exe");
+            }
+            assert!(tar.status().await.unwrap().success());
+            let result = extract(&archive, true, "sample-v1", "sample.exe", &dest).await;
+            if duplicate {
+                assert!(
+                    result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("ZIP 中插件程序重复")
+                );
+            } else {
+                result.unwrap();
+                assert_eq!(fs::read(&dest).unwrap(), [0, 10, 13, 255]);
+            }
+        }
+    }
 }

@@ -28,40 +28,61 @@ jobs:
             target: aarch64-unknown-linux-gnu
           - os: macos-15
             target: aarch64-apple-darwin
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            suffix: .exe
+            # Keep the bundled DuckDB build tree within Win32 path limits.
+            build_dir: D:/t
     runs-on: ${{ matrix.os }}
     env:
       TARGET: ${{ matrix.target }}
       CARGO_BUILD_TARGET: ${{ matrix.target }}
+      CARGO_TARGET_DIR: ${{ matrix.build_dir || 'target' }}
+      EXE_SUFFIX: ${{ matrix.suffix }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Select stable Rust
         run: |
-          rustup toolchain install stable --profile minimal --component rustfmt,clippy
-          rustup override set stable
-      - name: Check and test
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy &&
+            rustup override set stable
+      - name: Test the shell installer
+        if: runner.os != 'Windows'
+        run: sh tests/install-manager.sh
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Run Clippy
+        run: cargo clippy --release --locked --all-targets -- -D warnings
+      - name: Run tests
+        run: cargo test --release --locked
+      - name: Build the executable
+        run: cargo build --release --locked --package "${{ env.PACKAGE }}" --bin "${{ env.BINARY }}"
+      - name: Check the executable
+        shell: bash
         run: |
-          sh tests/install-manager.sh
-          cargo fmt --all --check
-          cargo clippy --release --locked --all-targets -- -D warnings
-          cargo test --release --locked
-      - name: Build and check the executable
-        run: |
-          cargo build --release --locked --package "$PACKAGE" --bin "$BINARY" --target "$TARGET"
-          "target/$TARGET/release/$BINARY" "$PROBE_ARG"
-          if [[ "$PACKAGE" == "dameng-cli" ]]; then
+          binary="$CARGO_TARGET_DIR/$TARGET/release/$BINARY$EXE_SUFFIX"
+          "$binary" "$PROBE_ARG"
+          if [[ "$PACKAGE" == "dameng-cli" && "$RUNNER_OS" != Windows ]]; then
             mkdir -p "$RUNNER_TEMP/installed"
-            install -m 755 "target/$TARGET/release/$BINARY" "$RUNNER_TEMP/installed/$BINARY"
+            install -m 755 "$binary" "$RUNNER_TEMP/installed/$BINARY"
             version=$(cargo metadata --format-version 1 --no-deps | jq -er --arg pkg "$PACKAGE" '.packages[] | select(.name == $pkg) | .version')
             test "$("$RUNNER_TEMP/installed/$BINARY" --version)" = "$BINARY $version"
             "$RUNNER_TEMP/installed/$BINARY" --help | grep -F 'dm <插件名>'
           fi
+      - name: Test the Windows installer and native plugin workflow
+        if: runner.os == 'Windows' && env.PACKAGE == 'dameng-cli'
+        shell: pwsh
+        run: |
+          $manager = "$env:CARGO_TARGET_DIR/$env:TARGET/release/dm.exe"
+          ./tests/install-manager.ps1 -ManagerPath $manager
+          ./tests/windows-smoke.ps1 -ManagerPath $manager
       - name: Prepare release asset
         id: asset
         if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v'))
+        shell: bash
         run: |
-          version=$(cargo metadata --format-version 1 --no-deps | jq -er --arg pkg "$PACKAGE" '.packages[] | select(.name == $pkg) | .version')
+          version=$(cargo metadata --format-version 1 --no-deps | jq -ej --arg pkg "$PACKAGE" '.packages[] | select(.name == $pkg) | .version')
           tag="v$version"
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             test "$GITHUB_REF_NAME" = "$tag"
@@ -70,7 +91,7 @@ jobs:
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           mkdir -p dist
-          cp "target/$TARGET/release/$BINARY" "dist/$BINARY-$TARGET"
+          cp "$CARGO_TARGET_DIR/$TARGET/release/$BINARY$EXE_SUFFIX" "dist/$BINARY-$TARGET$EXE_SUFFIX"
       - uses: actions/upload-artifact@v7
         if: steps.asset.outputs.tag != ''
         with:
@@ -100,6 +121,7 @@ jobs:
             "$BINARY-aarch64-apple-darwin"
             "$BINARY-aarch64-unknown-linux-gnu"
             "$BINARY-x86_64-unknown-linux-gnu"
+            "$BINARY-x86_64-pc-windows-msvc.exe"
           )
           for file in "${files[@]}"; do test -s "$file" || exit 1; done
           flags=()

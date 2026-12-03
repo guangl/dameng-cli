@@ -168,7 +168,7 @@ fn github_upgrades_tracking_install_and_respects_pins() {
         cmd.env("GIT_CONFIG_COUNT", "1")
             .env(
                 "GIT_CONFIG_KEY_0",
-                format!("url.file://{}.insteadOf", repo.display()),
+                format!("url.{}.insteadOf", repo.display()),
             )
             .env(
                 "GIT_CONFIG_VALUE_0",

@@ -483,7 +483,17 @@ fn shell_path(path: &Path) -> String {
     #[cfg(unix)]
     let quoted = path.replace('\'', "'\\''");
     #[cfg(not(unix))]
-    let quoted = path.replace('\'', "''");
+    let quoted = {
+        let mut escaped = String::with_capacity(path.len());
+        for ch in path.chars() {
+            // PowerShell also treats the four typographic single quotes as delimiters.
+            if matches!(ch, '\'' | '‘'..='‛') {
+                escaped.push(ch);
+            }
+            escaped.push(ch);
+        }
+        escaped
+    };
     format!("'{quoted}'")
 }
 
@@ -516,6 +526,20 @@ fn discard(path: PathBuf) {
     {
         crate::diagnostics::warn(
             anyhow::Error::from(e).context(format!("旧程序 {} 清理失败", path.display())),
+        );
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn displayed_home_doubles_powershell_quote_characters() {
+        let home = Path::new(r"C:\用户\O’Connor's CLI");
+        assert_eq!(
+            command_prefix(Some(home)),
+            r"dm --home 'C:\用户\O’’Connor''s CLI'"
         );
     }
 }

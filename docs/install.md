@@ -36,6 +36,35 @@ installer=$(curl -fsSL https://guangl.github.io/dameng-cli/install.sh) && sh -c 
 | `Linux x86_64`（GNU/Linux） | `dm-x86_64-unknown-linux-gnu` |
 | `Linux aarch64`（GNU/Linux） | `dm-aarch64-unknown-linux-gnu` |
 
+## Windows x64 (PowerShell 7)
+
+在 Windows x64 上打开 PowerShell 7（`pwsh`）。如果使用当前仓库源码，先安装 Rust 的 `x86_64-pc-windows-msvc` 工具链、Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载和 Windows SDK，然后在仓库根目录运行以下命令。
+
+```powershell
+cargo +stable-x86_64-pc-windows-msvc install --path . --locked --bin dm
+dm.exe --version
+```
+
+使用预编译程序时，选择包含 `dm-x86_64-pc-windows-msvc.exe` 的 GitHub Release。v0.2.3 及更早的 Release 没有此文件。下列命令从最新 Release 下载，按 GitHub 提供的 SHA-256 摘要校验并试运行 `--version` 后，将程序安装到 `$HOME\.cargo\bin\dm.exe`。
+
+```powershell
+$installer = Invoke-RestMethod https://guangl.github.io/dameng-cli/install.ps1
+& ([scriptblock]::Create($installer))
+dm.exe --version
+dm.exe list
+```
+
+在源码目录中也可以运行 `& .\docs\install.ps1` 下载发行包。用 `-Version <标签>` 固定版本，用 `-BinDir <目录>` 选择安装位置。安装脚本会在当前会话设置 `Path`。要在之后打开的 PowerShell 中使用，请把脚本输出的安装目录加入 Windows 环境变量编辑器中当前用户的 `Path`。
+
+如果 PowerShell 配置给 `dm` 设置了别名，可以直接用 `dm.exe` 调用管理器。用 `dm.exe search` 查看插件。在线安装需要插件的 Release 提供 Windows x64 程序。已有 Windows 插件程序时可从本地路径安装，例如在仓库根目录编译并运行示例插件。
+
+```powershell
+cargo build --release --manifest-path examples/log-levels/Cargo.toml
+dm.exe install .\examples\log-levels\target\release\log-levels.exe
+dm.exe show log-levels
+dm.exe log-levels --help
+```
+
 ## 安装第一个插件
 
 以 SQL 日志解析工具为例，先按用途查找，然后按短名安装并查看插件用法。
@@ -78,7 +107,7 @@ cargo install --path . --locked --bin dm
 
 从 v0.2.1 升级前可查阅[更新日志](https://github.com/guangl/dameng-cli/blob/main/CHANGELOG.md)，了解插件 ID 迁移和列表输出的变化。
 
-从 Release 安装时，重新运行安装脚本即可升级。使用自定义目录的用户需再次传入相同的 `--bin-dir`。使用 Cargo 的用户可重新运行对应的安装命令。运行 `command -v dm` 和 `dm --version` 核对当前终端调用的路径和版本。已安装插件用 `dm upgrade -n` 预览更新，用 `dm upgrade` 执行升级。[命令参考](commands.md)
+从 Release 安装时，重新运行安装脚本即可升级。使用自定义目录的用户需再次指定相同目录，PowerShell 用 `-BinDir`，macOS 和 Linux 用 `--bin-dir`。使用 Cargo 的用户可重新运行对应的安装命令。在 PowerShell 中用 `(Get-Command dm.exe -CommandType Application | Select-Object -First 1).Source`、在 macOS 或 Linux 终端用 `command -v dm` 查看路径，再用 `dm --version` 核对版本。已安装插件用 `dm upgrade -n` 预览更新，用 `dm upgrade` 执行升级。[命令参考](commands.md)
 
 ## 离线安装
 
@@ -99,6 +128,20 @@ mkdir -p "$HOME/.cargo/bin"
 install -m 755 ./dm "$HOME/.cargo/bin/dm"
 "$HOME/.cargo/bin/dm" install --offline .
 "$HOME/.cargo/bin/dm" list
+```
+
+在 Windows x64 目标机上，可以在 PowerShell 7 中直接使用离线包内的管理器。
+
+```powershell
+Set-Location -LiteralPath .\dm-kit
+Get-Content -LiteralPath .\SHA256SUMS | ForEach-Object {
+    $hash, $file = $_ -split '  ', 2
+    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $hash) {
+        throw "SHA-256 校验失败 $file"
+    }
+}
+.\dm.exe install --offline .
+.\dm.exe list
 ```
 
 每个插件在登记前校验摘要、ID 和版本，并复制到管理器目录。重复导入相同记录会跳过。已有同 ID 的其他安装需要显式添加 `--replace`。原来的 Git 和 Release 来源会保留，恢复联网后即可继续检查更新。本地来源仍指向导出时的原路径，若源文件已迁移可用 `install 新路径 --replace` 更新登记。
@@ -129,6 +172,6 @@ dm download --release OWNER/REPO --target x86_64-unknown-linux-gnu --output plug
 dm install ./plugin-linux
 ```
 
-`download` 默认获取最新 Release。加 `--tag TAG` 可下载指定标签的程序。安装到目标机器前，`download` 只校验并提取插件程序。单文件安装登记为本地来源。Release 资产名应以 `-<target>`、`-<target>.exe`、`-<target>.tar.gz` 或 `-<target>.zip` 结尾，每个平台需能唯一匹配。压缩包支持 `<程序>[-<标签>]-<target>` 的命名，在根目录或同名顶层目录中放置程序。读取 ZIP 需要下载机提供 `unzip`。支持 GitHub 资产的 SHA-256 digest 和发布者的 `SHA256SUMS`；两者都有时均须匹配。
+`download` 默认获取最新 Release。加 `--tag TAG` 可下载指定标签的程序。安装到目标机器前，`download` 只校验并提取插件程序。单文件安装登记为本地来源。Release 资产名应以 `-<target>`、`-<target>.exe`、`-<target>.tar.gz` 或 `-<target>.zip` 结尾，每个平台需能唯一匹配。压缩包支持 `<程序>[-<标签>]-<target>` 的命名，在根目录或同名顶层目录中放置程序。读取 ZIP 时，Windows 下载机使用系统自带的 `tar.exe`，macOS 和 Linux 下载机使用 `unzip`。支持 GitHub 资产的 SHA-256 digest 和发布者的 `SHA256SUMS`；两者都有时均须匹配。
 
 **仅迁移清单。** `dm export plugins.toml` 写出全部插件的来源和已安装版本。目标机器用 `dm restore plugins.toml` 重新获取。源码来源按记录的提交编译，Release 来源按原标签下载目标平台的程序，本地来源读取原路径。原路径无法访问时，把对应二进制放在 `files/@作者名/插件名`，使用 `dm restore plugins.toml --files-dir ./files`。每次导出需指定新的文件或目录。

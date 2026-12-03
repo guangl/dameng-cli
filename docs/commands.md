@@ -59,6 +59,37 @@ Release 安装和下载优先匹配目标三元组。仅在 `aarch64-unknown-lin
 
 插件可通过元数据声明一条用法示例。安装或恢复成功后，示例使用本机实际执行名，包括通过 `--as` 指定或覆盖安装时保留的名称。旧插件省略示例时，来自目录中对应仓库的插件会提示已知用法，其他插件会提示通过 `dm show <本机执行名>` 查看详情。
 
+## PowerShell 7
+
+在 Windows 上，`dm` 在 PATH 中时可直接运行。用 `&` 调用 `dm show --path` 返回的程序。路径和完整插件 ID 都可以用单引号括起来。
+
+```powershell
+dm install '.\工具目录\log-levels.exe'
+dm show log-levels
+& (dm show log-levels --path) --help
+$LASTEXITCODE
+```
+
+如果旧终端使用系统代码页，在变量中读取的中文路径可能显示乱码。先在当前 PowerShell 会话切换为 UTF-8，再读取路径。
+
+```powershell
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$pluginPath = dm show log-levels --path
+```
+
+要启用 Tab 补全，在当前 PowerShell 7 会话运行下面的代码。要在打开新会话时自动启用，将同一段代码加入 `$PROFILE`。
+
+```powershell
+$env:DM_COMPLETE = 'powershell'
+try {
+    dm | Out-String | Invoke-Expression
+} finally {
+    Remove-Item Env:\DM_COMPLETE
+}
+```
+
+输入 `dm install sq` 后按 Tab 可补全为 `sqllog2db`。输入 `dm rename ` 后按 Tab 可选择已安装插件的本机执行名。
+
 ## 从安装到升级
 
 以下示例使用一个名为 `log-levels` 的独立插件仓库。
