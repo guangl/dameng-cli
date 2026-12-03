@@ -3,9 +3,48 @@ use crate::config::Config;
 use crate::discovery::DIRECTORY;
 use anyhow::Result;
 use clap_complete::engine::{CompletionCandidate, PathCompleter, ValueCompleter};
+use clap_complete::env::{Bash, Elvish, EnvCompleter, Fish, Powershell, Shells, Zsh};
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
-use std::path::PathBuf;
+use std::ffi::{OsStr, OsString};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+pub fn shells() -> Shells<'static> {
+    Shells(&[&Bash, &Elvish, &Fish, &PowerShell7, &Zsh])
+}
+
+struct PowerShell7;
+
+impl EnvCompleter for PowerShell7 {
+    fn name(&self) -> &'static str {
+        Powershell.name()
+    }
+
+    fn is(&self, name: &str) -> bool {
+        Powershell.is(name)
+    }
+
+    fn write_registration(
+        &self,
+        _var: &str,
+        _name: &str,
+        _bin: &str,
+        _completer: &str,
+        buf: &mut dyn Write,
+    ) -> io::Result<()> {
+        buf.write_all(include_bytes!("completion.ps1"))
+    }
+
+    fn write_complete(
+        &self,
+        cmd: &mut clap::Command,
+        args: Vec<OsString>,
+        current_dir: Option<&Path>,
+        buf: &mut dyn Write,
+    ) -> io::Result<()> {
+        Powershell.write_complete(cmd, args, current_dir, buf)
+    }
+}
 
 // CompleteEnv passes the editable command line after its own "--".
 fn completion_home() -> Option<PathBuf> {

@@ -2,6 +2,11 @@
 
 ## 未发布
 
+- 新增 Windows x64 管理器 `dm.exe`。可在 PowerShell 7 中安装管理器、使用 Tab 补全并运行原生 Windows 插件。[Windows 安装指南](docs/install.md#windows-x64-powershell-7)
+
+- 新增管理器安装脚本，可按平台下载并校验最新 Release，或用 `--version` 和 `--bin-dir` 指定管理器标签和安装目录。[安装指南](docs/install.md)
+- 安装和下载 Release 插件支持 `--tag`。例如 `dm install sqllog2db --tag v4.0.0` 可在新机器上复现已验证的插件版本。后续 `dm upgrade` 仍跟踪最新 Release。
+
 ## v0.2.3 · 2026-12-03
 
 - 升级评审插件改名为 `@guangl/dm-database-upgrade-remind`。使用 `dm install @guangl/dm-database-upgrade-remind` 安装，使用 `dm dm-database-upgrade-remind --version` 核对版本。

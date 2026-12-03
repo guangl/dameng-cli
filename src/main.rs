@@ -35,6 +35,7 @@ async fn blocking<T: Send + 'static>(
 async fn main() -> ExitCode {
     clap_complete::CompleteEnv::with_factory(Cli::command)
         .var("DM_COMPLETE")
+        .shells(completion::shells())
         .complete();
     let matches = Cli::command().get_matches();
     let name = matches.subcommand_name().unwrap_or("list");

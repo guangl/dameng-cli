@@ -141,6 +141,14 @@ fn install_hints_respect_plugin_source_and_metadata() {
     let code = plugin(id, "1");
     let call = |args: &[&str]| run(&home, dir, dir, args, true);
     script(&dir.join("sqllog2db"), &code);
+    let conflict = run(
+        &home,
+        dir,
+        dir,
+        &["install", "sqllog2db", "--tag", "v1"],
+        false,
+    );
+    assert!(conflict.contains("本地路径") && conflict.contains("--tag"));
     let local = call(&["--home", "home", "install", "sqllog2db", "--as", "log"]);
     assert!(local.contains("dm --home 'home' show log"));
     assert!(!local.contains("--help"));
@@ -168,6 +176,8 @@ fn install_hints_respect_plugin_source_and_metadata() {
     };
     publish(&code);
     assert!(call(&["install", "sqllog2db", "--replace"]).contains("dm log --help"));
+    fs::rename(dir.join("latest"), dir.join("v1")).unwrap();
+    assert!(call(&["install", "sqllog2db", "--tag", "v1", "--replace"]).contains("dm log --help"));
     publish(&(code + "echo 'example = \"report --last 10\"'\n"));
     let declared = call(&["install", id, "--replace"]);
     assert!(declared.contains("dm log report --last 10"));
@@ -181,11 +191,7 @@ fn install_hints_respect_plugin_source_and_metadata() {
     assert!(!conflict.contains("--help"));
 }
 
-#[test]
-fn release_install_upgrade_restore_and_cross_download() {
-    let temp = tempfile::tempdir().unwrap();
-    let dir = temp.path();
-    let home = dir.join("home");
+fn mirror_sample_versions(dir: &Path) {
     mirror_releases(dir);
     let target = env!("DM_TARGET");
     for v in [1, 2] {
@@ -213,6 +219,14 @@ fn release_install_upgrade_restore_and_cross_download() {
             {"id":id,"name":"sample-foreign-target","digest":format!("sha256:{hash}")}]});
         fs::write(dir.join(format!("v{v}")), metadata.to_string()).unwrap();
     }
+}
+
+#[test]
+fn release_install_upgrade_restore_and_cross_download() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let home = dir.join("home");
+    mirror_sample_versions(dir);
     fs::copy(dir.join("v1"), dir.join("latest")).unwrap();
     let call = |h: &Path, args: &[&str], ok| run(h, dir, dir, args, ok);
     let curl = dir.join("curl");
@@ -274,6 +288,70 @@ fn release_install_upgrade_restore_and_cross_download() {
     assert!(!dir.join("missing").exists());
     fs::remove_file(dir.join("curl")).unwrap();
     call(&dir.join("airgap"), &["install", "--offline", "kit"], true);
+}
+
+#[test]
+fn explicit_release_tag_selects_version_for_install_and_download() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let home = dir.join("home");
+    mirror_sample_versions(dir);
+    fs::copy(dir.join("v2"), dir.join("latest")).unwrap();
+    let call = |args: &[&str], ok| run(&home, dir, dir, args, ok);
+
+    call(
+        &["install", "--release", "test/sample", "--tag", "v1"],
+        true,
+    );
+    assert!(call(&["show", "sample"], true).contains("release_tag = \"v1\""));
+    assert!(call(&["upgrade", "-n"], true).contains("v1 → v2"));
+    call(
+        &[
+            "download",
+            "--release",
+            "sample",
+            "--tag",
+            "v1",
+            "--target",
+            "foreign-target",
+            "--output",
+            "old",
+        ],
+        true,
+    );
+    assert_eq!(
+        fs::read(dir.join("old")).unwrap(),
+        fs::read(dir.join("10")).unwrap()
+    );
+
+    call(
+        &["install", "@test/sample", "--tag", "v2", "--replace"],
+        true,
+    );
+    let missing = call(
+        &["install", "@test/sample", "--tag", "gone", "--replace"],
+        false,
+    );
+    assert!(missing.contains("test/sample") && missing.contains("gone"));
+    assert!(call(&["show", "sample"], true).contains("release_tag = \"v2\""));
+    call(
+        &[
+            "download",
+            "--release",
+            "test/sample",
+            "--tag",
+            "gone",
+            "--output",
+            "missing",
+        ],
+        false,
+    );
+    assert!(!dir.join("missing").exists());
+
+    for source in ["--github", "--offline"] {
+        let error = call(&["install", source, "test/sample", "--tag", "v1"], false);
+        assert!(error.contains(source) && error.contains("--tag"));
+    }
 }
 
 #[test]

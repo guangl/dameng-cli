@@ -143,7 +143,17 @@ fn shell_path(path: &Path) -> String {
     #[cfg(unix)]
     let quoted = path.replace('\'', "'\\''");
     #[cfg(not(unix))]
-    let quoted = path.replace('\'', "''");
+    let quoted = {
+        let mut escaped = String::with_capacity(path.len());
+        for ch in path.chars() {
+            // PowerShell also treats the four typographic single quotes as delimiters.
+            if matches!(ch, '\'' | '‘'..='‛') {
+                escaped.push(ch);
+            }
+            escaped.push(ch);
+        }
+        escaped
+    };
     format!("'{quoted}'")
 }
 
@@ -210,6 +220,16 @@ pub fn search(keywords: &[String], installed: &[(PluginInfo, String)], prefix: &
 #[cfg(test)]
 mod tests {
     use super::default_example;
+
+    #[cfg(windows)]
+    #[test]
+    fn displayed_home_doubles_powershell_quote_characters() {
+        let home = std::path::Path::new(r"C:\用户\O’Connor's CLI");
+        assert_eq!(
+            super::command_prefix(Some(home)),
+            r"dm --home 'C:\用户\O’’Connor''s CLI'"
+        );
+    }
 
     #[test]
     fn ambiguous_short_name_lists_full_ids() {

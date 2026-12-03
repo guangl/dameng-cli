@@ -65,9 +65,10 @@ pub async fn execute(config: Config, action: Action, home: Option<&Path>) -> Res
         }
         Action::Download {
             release,
+            tag,
             target,
             output,
-        } => packages::download(&config, &release, &target, &output).await,
+        } => packages::download(&config, &release, tag.as_deref(), &target, &output).await,
         Action::Update => updates::process(&config, Vec::new(), updates::Operation::Update).await,
         Action::Upgrade { ids, dry_run } => {
             updates::process(&config, ids, updates::Operation::Upgrade { dry_run }).await

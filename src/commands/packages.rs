@@ -21,12 +21,12 @@ pub(super) async fn install(config: &Config, args: InstallArgs, home: Option<&Pa
     }
 
     let (mut candidate, origin) = if let Some(repo) = args.release {
-        release::prepare(&config.plugins, &repo, None, None).await?
+        release::prepare(&config.plugins, &repo, args.tag.as_deref(), None).await?
     } else if let Some(repo) = args.github {
         github::prepare(&config.plugins, &repo, args.rev, args.package, args.bin).await?
     } else {
         let input = args.file.context("需要插件文件或 --github")?;
-        from_file_or_id(&config.plugins, &input).await?
+        from_file_or_id(&config.plugins, &input, args.tag.as_deref()).await?
     };
     candidate.info.local_command = args.local_command;
     let info = candidate
@@ -42,10 +42,14 @@ pub(super) async fn install(config: &Config, args: InstallArgs, home: Option<&Pa
     discovery::print_example(config, &info, home)
 }
 
-async fn from_file_or_id(plugins: &Path, input: &Path) -> Result<(Candidate, Source)> {
+async fn from_file_or_id(
+    plugins: &Path,
+    input: &Path,
+    tag: Option<&str>,
+) -> Result<(Candidate, Source)> {
     if let Some(id) = discovery::install_id(input)? {
         let repo = discovery::repo_for_id(id)?;
-        let (candidate, origin) = release::prepare(plugins, repo, None, None).await?;
+        let (candidate, origin) = release::prepare(plugins, repo, tag, None).await?;
         ensure!(
             candidate.info.id == id,
             "请求安装 {id}，但 {repo} 发布的插件 ID 为 {}",
@@ -53,6 +57,11 @@ async fn from_file_or_id(plugins: &Path, input: &Path) -> Result<(Candidate, Sou
         );
         return Ok((candidate, origin));
     }
+    ensure!(
+        tag.is_none(),
+        "{} 按本地路径处理，无法使用 --tag。要安装指定 Release，请使用完整插件 ID 或 --release OWNER/REPO",
+        input.display()
+    );
     let path = input.canonicalize().with_context(|| {
         format!(
             "无法打开本地文件 {}。用 dm search 查看可安装的插件",
@@ -87,12 +96,13 @@ fn download_repo(config: &Config, selector: &str) -> Result<String> {
 pub(super) async fn download(
     config: &Config,
     selector: &str,
+    tag: Option<&str>,
     target: &str,
     output: &Path,
 ) -> Result<()> {
     let repo = download_repo(config, selector)?;
     let tmp = tempfile::NamedTempFile::new_in(transfer::parent(output))?;
-    release::lookup(&repo, None)
+    release::lookup(&repo, tag)
         .await?
         .download(&repo, target, tmp.path())
         .await?;

@@ -100,6 +100,9 @@ pub enum Action {
         /// 仓库、完整插件 ID 或已安装插件的本机执行名
         #[arg(long, add = ArgValueCandidates::new(completion::installed))]
         release: String,
+        /// 下载指定的 Release 标签，默认使用最新发布
+        #[arg(long)]
+        tag: Option<String>,
         #[arg(long, default_value = release::TARGET)]
         target: String,
         #[arg(long)]
@@ -148,6 +151,9 @@ pub struct InstallArgs {
     /// 从公开 GitHub Release 安装本机的预编译插件
     #[arg(long)]
     pub release: Option<String>,
+    /// 安装指定的 Release 标签，后续 upgrade 仍跟踪最新发布
+    #[arg(long, conflicts_with_all = ["github", "offline"])]
+    pub tag: Option<String>,
     /// 从离线包目录安装管理器中登记的插件
     #[arg(long)]
     pub offline: Option<PathBuf>,
