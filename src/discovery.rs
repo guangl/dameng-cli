@@ -1,4 +1,5 @@
 use crate::catalog::{PluginInfo, is_builtin};
+use crate::diagnostics::outln;
 use anyhow::{Result, bail};
 use std::path::Path;
 
@@ -87,18 +88,21 @@ pub fn install_id(path: &Path) -> Result<Option<&str>> {
     }
 }
 
-pub fn print_first_install(prefix: &str) {
-    println!("还没有安装插件。按用途选择一个：");
+pub fn print_first_install(prefix: &str) -> Result<()> {
+    outln!("还没有安装插件。按用途选择一个：")?;
     for plugin in DIRECTORY {
-        println!("{}\t{prefix} install {}", plugin.description, plugin.id);
+        outln!("{}\t{prefix} install {}", plugin.description, plugin.id)?;
     }
+    Ok(())
 }
 
 pub fn print_getting_started() {
-    eprintln!("还没有安装插件。运行 dm search 查看插件目录。");
+    crate::diagnostics::stderr(format_args!(
+        "还没有安装插件。运行 dm search 查看插件目录。"
+    ));
 }
 
-pub fn search(keywords: &[String], installed: &[(PluginInfo, String)], prefix: &str) {
+pub fn search(keywords: &[String], installed: &[(PluginInfo, String)], prefix: &str) -> Result<()> {
     let query = keywords.join(" ").to_lowercase();
     let mut matches = DIRECTORY
         .iter()
@@ -114,15 +118,17 @@ pub fn search(keywords: &[String], installed: &[(PluginInfo, String)], prefix: &
         })
         .peekable();
     if matches.peek().is_none() {
-        eprintln!("插件目录中没有匹配的插件。运行 {prefix} search 查看全部条目。");
-        return;
+        crate::diagnostics::stderr(format_args!(
+            "插件目录中没有匹配的插件。运行 {prefix} search 查看全部条目。"
+        ));
+        return Ok(());
     }
 
-    println!("用途\t下一步");
+    outln!("用途\t下一步")?;
     for plugin in matches {
         let description = plugin.description;
         let Some((info, _)) = installed.iter().find(|(p, _)| p.id == plugin.id) else {
-            println!("{description}\t{prefix} install {}", plugin.id);
+            outln!("{description}\t{prefix} install {}", plugin.id)?;
             continue;
         };
         let name = info.command_name();
@@ -131,14 +137,15 @@ pub fn search(keywords: &[String], installed: &[(PluginInfo, String)], prefix: &
                 .iter()
                 .any(|(p, _)| p.id != info.id && p.command_name() == name)
         {
-            println!(
+            outln!(
                 "{description}（执行名 {name} 重名）\t{prefix} show {}",
                 info.id
-            );
+            )?;
         } else {
-            println!("{description}\t{prefix} {name} --help");
+            outln!("{description}\t{prefix} {name} --help")?;
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]

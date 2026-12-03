@@ -882,3 +882,27 @@ fn newer_catalog_version_is_reported_and_preserved() {
         .unwrap();
     assert_eq!(saved, version);
 }
+
+#[test]
+fn system_error_keeps_operation_and_os_reason_in_stderr_and_log() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let output = cli(dir).args(["restore", "absent.toml"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let log = fs::read_to_string(dir.join("logs/dm-cli.log")).unwrap();
+    for text in [&stderr, &log] {
+        assert_eq!(text.matches("[DM-IO-MISSING]").count(), 1);
+        assert!(text.contains("读取清单 absent.toml") && text.contains("os error 2"));
+    }
+
+    let output = cli(dir)
+        .args(["--log-level", "off", "restore", "absent.toml"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&output.stderr).contains("[DM-IO-MISSING]"));
+    assert_eq!(
+        fs::read_to_string(dir.join("logs/dm-cli.log")).unwrap(),
+        log
+    );
+}

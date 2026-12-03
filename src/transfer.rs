@@ -1,3 +1,4 @@
+use crate::diagnostics::outln;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
@@ -187,7 +188,7 @@ pub fn export(config: &Config, destination: &Path, bundle: bool) -> Result<()> {
         tmp.write_all(manifest.as_bytes())?;
         tmp.persist_noclobber(destination)?;
     }
-    println!("已导出 {}", destination.display());
+    outln!("已导出 {}", destination.display())?;
     Ok(())
 }
 
@@ -346,7 +347,7 @@ pub async fn release_bundle(
         fs::set_permissions(&output, fs::Permissions::from_mode(0o755))?;
     }
     manifest.finish_bundle(&stage, destination, name)?;
-    println!("已导出 {}", destination.display());
+    outln!("已导出 {}", destination.display())?;
     Ok(())
 }
 
@@ -535,7 +536,7 @@ pub async fn restore(
             if let Some((old, name)) = rename {
                 renames.insert(entry.id.clone(), (old.clone(), name.clone()));
             }
-            println!("{} 已安装", entry.id);
+            outln!("{} 已安装", entry.id)?;
             continue;
         }
 
@@ -573,7 +574,7 @@ pub async fn restore(
                 if let Some((old, name)) = rename {
                     renames.insert(entry.id.clone(), (old.clone(), name.clone()));
                 }
-                println!("{} 已安装", entry.id);
+                outln!("{} 已安装", entry.id)?;
                 continue;
             }
             ensure!(replace, "{} 已安装且与清单不同，需要 --replace", entry.id);
@@ -599,8 +600,8 @@ pub async fn restore(
     }
     install::commit_batch(config, renames.into_values().collect(), installs).await?;
     for info in examples {
-        println!("已恢复 {}", info.id);
-        install::print_example(config, &info, home);
+        outln!("已恢复 {}", info.id)?;
+        install::print_example(config, &info, home)?;
     }
     Ok(())
 }

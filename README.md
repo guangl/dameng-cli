@@ -9,6 +9,7 @@
 | 下载、校验和安装 dm | [安装管理器](docs/install.md) |
 | 从零编写、验证和升级一个 Rust 插件 | [在线开发文档](https://guangl.github.io/dameng-cli/guide.html) · [仓库内阅读](docs/guide.md) |
 | 查找命令、参数、默认行为和退出码 | [dm 命令参考](docs/commands.md) |
+| 按退出码或终端报错查找解决步骤 | [退出码与报错排查](docs/errors.md) |
 | 为独立 Rust 插件编写使用说明 | [log-levels 命令与参数示例](examples/log-levels/README.md) |
 | 建立 GitHub 仓库、验证 PR、发布二进制和升级 | [GitHub 仓库与发布流程](docs/github.md) |
 

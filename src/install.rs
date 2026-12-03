@@ -1,4 +1,5 @@
 use crate::blocking;
+use crate::diagnostics::outln;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
@@ -111,10 +112,16 @@ async fn read_info(path: &Path) -> Result<PluginInfo> {
     Ok(info)
 }
 
+pub fn require_program(path: &Path, message: std::fmt::Arguments<'_>) -> Result<()> {
+    let metadata = fs::metadata(path).with_context(|| message.to_string())?;
+    ensure!(metadata.is_file(), "{message}");
+    Ok(())
+}
+
 // A downloaded binary may lack execute permission or live on a noexec mount.
 // Probe those through the same private executable copy used during installation.
 pub async fn source_info(plugins: &Path, path: &Path) -> Result<PluginInfo> {
-    ensure!(path.is_file(), "找不到插件程序 {}", path.display());
+    require_program(path, format_args!("找不到插件程序 {}", path.display()))?;
     match read_info(path).await {
         Err(err)
             if err
@@ -155,7 +162,7 @@ impl Candidate {
         path: &Path,
         expected: Option<&str>,
     ) -> Result<Self> {
-        ensure!(path.is_file(), "找不到插件程序 {}", path.display());
+        require_program(path, format_args!("找不到插件程序 {}", path.display()))?;
         tokio::fs::create_dir_all(plugins).await?;
         let candidate = temporary_program(plugins)?;
         tokio::fs::copy(path, &candidate).await?;
@@ -405,11 +412,10 @@ pub fn rollback(config: &Config, selector: &str) -> Result<()> {
     let mut previous = crate::catalog::take_previous(&tx, id)?
         .with_context(|| format!("{id} 没有可回退的上一版程序"))?;
     let path = config.plugins.join(&previous.executable);
-    ensure!(
-        path.is_file(),
-        "找不到 {id} 的上一版程序 {}",
-        path.display()
-    );
+    require_program(
+        &path,
+        format_args!("找不到 {id} 的上一版程序 {}", path.display()),
+    )?;
     // Concurrent probes identify an installation by its executable name. Reactivating
     // the old name would let work started before the upgrade overwrite this rollback.
     let restored = temporary_program(&config.plugins)?;
@@ -425,10 +431,11 @@ pub fn rollback(config: &Config, selector: &str) -> Result<()> {
     }
     discard(path);
     discard(config.plugins.join(current.executable));
-    println!(
+    outln!(
         "已回退 {id} {} → {}",
-        current.info.version, previous.info.version
-    );
+        current.info.version,
+        previous.info.version
+    )?;
     Ok(())
 }
 
@@ -439,7 +446,7 @@ pub fn command_prefix(home: Option<&Path>) -> String {
     }
 }
 
-pub fn print_example(config: &Config, info: &PluginInfo, home: Option<&Path>) {
+pub fn print_example(config: &Config, info: &PluginInfo, home: Option<&Path>) -> Result<()> {
     let prefix = command_prefix(home);
     // Resolve the current name just as dispatch would, including any concurrent rename.
     match Catalog::read(&config.data).and_then(|db| db.resolve_command(&info.id)) {
@@ -449,22 +456,25 @@ pub fn print_example(config: &Config, info: &PluginInfo, home: Option<&Path>) {
                     crate::discovery::default_example(&info.id, &installed.origin.source)
                 });
             if let Some(example) = example {
-                println!(
+                outln!(
                     "用法示例：{prefix} {} {example}",
                     installed.info.command_name()
-                );
+                )?;
             } else {
-                println!(
+                outln!(
                     "查看插件详情：{prefix} show {}",
                     installed.info.command_name()
-                );
+                )?;
             }
-            return;
+            return Ok(());
         }
-        Ok(None) => return,
-        Err(err) => eprintln!("暂无法显示 {} 的示例命令：{err}", info.id),
+        Ok(None) => return Ok(()),
+        Err(err) => {
+            crate::diagnostics::warn(err.context(format!("暂无法显示 {} 的示例命令", info.id)))
+        }
     }
-    println!("查看插件详情：{prefix} show {}", info.id);
+    outln!("查看插件详情：{prefix} show {}", info.id)?;
+    Ok(())
 }
 
 // Quote a displayed path for the supported Unix shells or for PowerShell on Windows.
@@ -504,7 +514,8 @@ fn discard(path: PathBuf) {
     if let Err(e) = fs::remove_file(&path)
         && e.kind() != std::io::ErrorKind::NotFound
     {
-        log::warn!("旧程序 {} 清理失败：{e}", path.display());
-        eprintln!("旧程序 {} 清理失败：{e}", path.display());
+        crate::diagnostics::warn(
+            anyhow::Error::from(e).context(format!("旧程序 {} 清理失败", path.display())),
+        );
     }
 }

@@ -21,7 +21,11 @@ impl Log for FileLogger {
             let message = record.args().to_string().replace(['\r', '\n'], " ");
             let line = format!("{now} {} {} {message}\n", record.level(), record.target());
             if let Err(err) = (&self.0).write_all(line.as_bytes()) {
-                eprintln!("写入日志失败：{err}");
+                let error = anyhow::Error::from(err).context("写入日志失败");
+                crate::diagnostics::stderr(format_args!(
+                    "{}",
+                    crate::diagnostics::describe(&error)
+                ));
             }
         }
     }

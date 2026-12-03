@@ -21,8 +21,8 @@
 <main class="frame reading" id="main">
   <nav class="sidebar" aria-label="文档导航">
     <a class="back" href="{{ '/' | relative_url }}">← 文档首页</a>
-    {% assign paths = 'install,guide,commands,github' | split: ',' %}
-    {% assign titles = '安装 dm,开发插件,命令参考,GitHub 发布指南' | split: ',' %}
+    {% assign paths = 'install,guide,commands,errors,github' | split: ',' %}
+    {% assign titles = '安装 dm,开发插件,命令参考,报错排查,GitHub 发布指南' | split: ',' %}
     {% for path in paths %}
       {% assign url = '/' | append: path | append: '.html' %}
       <a href="{{ url | relative_url }}" {% if page.url == url %}aria-current="page"{% endif %}>{{ titles[forloop.index0] }}</a>
