@@ -322,7 +322,7 @@ pub async fn release_bundle(
     } else if target == TARGET {
         fs::copy(std::env::current_exe()?, &output)?;
     } else {
-        let repo = "guangl/dm-cli";
+        let repo = "guangl/dameng-cli";
         let manager_release = release::lookup(repo, None).await?;
         let version = semver::Version::parse(manager_release.tag_name.trim_start_matches('v'))?;
         let minimum = if manifest.format == 3 {

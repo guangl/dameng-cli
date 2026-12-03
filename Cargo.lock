@@ -500,7 +500,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "dm-cli"
+name = "dameng-cli"
 version = "0.2.2"
 dependencies = [
  "anyhow",

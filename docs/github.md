@@ -10,9 +10,9 @@ title: GitHub 仓库、验证与发布
 
 ## 准备仓库
 
-管理器仓库已包含 Cargo 源码、锁文件、集成测试和 Actions 工作流。要创建独立插件仓库，可把 `examples/log-levels/` 下的 `Cargo.toml`、`Cargo.lock`、`src/` 和 `README.md` 放到新仓库根目录。插件 README 应写明业务命令、参数名和类型、必填项和默认值、输入输出、退出码，并给出一组可以复现的输入和预期输出。[插件命令文档示例](https://github.com/guangl/dm-cli/blob/main/examples/log-levels/README.md)
+管理器仓库已包含 Cargo 源码、锁文件、集成测试和 Actions 工作流。要创建独立插件仓库，可把 `examples/log-levels/` 下的 `Cargo.toml`、`Cargo.lock`、`src/` 和 `README.md` 放到新仓库根目录。插件 README 应写明业务命令、参数名和类型、必填项和默认值、输入输出、退出码，并给出一组可以复现的输入和预期输出。[插件命令文档示例](https://github.com/guangl/dameng-cli/blob/main/examples/log-levels/README.md)
 
-将本项目的工作流复制到插件仓库的同一路径 `.github/workflows/ci-release.yml`，按插件实际名称调整开头的环境变量。工作区中的包名和二进制名可以不同。[工作流文件](https://github.com/guangl/dm-cli/blob/main/.github/workflows/ci-release.yml)
+将本项目的工作流复制到插件仓库的同一路径 `.github/workflows/ci-release.yml`，按插件实际名称调整开头的环境变量。工作区中的包名和二进制名可以不同。[工作流文件](https://github.com/guangl/dameng-cli/blob/main/.github/workflows/ci-release.yml)
 
 ```yaml
 env:
@@ -70,7 +70,7 @@ dm show @guangl/log-levels
 
 ## 标签与 Release
 
-发布 dm 管理器时，在同一份 PR 中更新仓库根目录的 [CHANGELOG.md](https://github.com/guangl/dm-cli/blob/main/CHANGELOG.md) 和安装指南中的下载版本，记录从上个标签以来的用户可见变化及升级注意事项。发布后核对标签提交、Release 说明、三个平台的程序及各自的 SHA-256 摘要。
+发布 dm 管理器时，在同一份 PR 中更新仓库根目录的 [CHANGELOG.md](https://github.com/guangl/dameng-cli/blob/main/CHANGELOG.md) 和安装指南中的下载版本，记录从上个标签以来的用户可见变化及升级注意事项。发布后核对标签提交、Release 说明、三个平台的程序及各自的 SHA-256 摘要。
 
 也可以在 GitHub 上用 squash 合并发布 PR，并把合并提交标题精确设为 `Release v<包版本>`。此时 main 工作流核对包版本，等待三个平台测试和安装验证通过，再为同一提交创建标签和 Release。普通合并仍只运行检查。
 

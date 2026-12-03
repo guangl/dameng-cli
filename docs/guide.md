@@ -166,4 +166,4 @@ dm --home "$plugin_home" remove log-lines
 
 将 `Cargo.toml`、`Cargo.lock`、`src/` 和业务命令说明提交到独立的 GitHub 仓库。使用者可以运行 `dm install --github OWNER/REPO` 从源码安装。需要分发二进制时，可通过 GitHub Release 提供按操作系统和架构构建的文件，下载者执行 `dm install <文件路径>`。
 
-GitHub 默认分支安装按提交号检查更新，指定 `--rev` 的安装会固定提交。多包仓库用 `--package` 和 `--bin` 选出一个程序。详细步骤及可复用工作流见[GitHub 发布指南](github.md)。另有一个带完整业务参数说明的[日志统计插件示例](https://github.com/guangl/dm-cli/tree/main/examples/log-levels)。
+GitHub 默认分支安装按提交号检查更新，指定 `--rev` 的安装会固定提交。多包仓库用 `--package` 和 `--bin` 选出一个程序。详细步骤及可复用工作流见[GitHub 发布指南](github.md)。另有一个带完整业务参数说明的[日志统计插件示例](https://github.com/guangl/dameng-cli/tree/main/examples/log-levels)。

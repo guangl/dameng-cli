@@ -1035,7 +1035,7 @@ fn target_bundle_downloads_checked_assets_and_defers_metadata_until_restore() {
     fs::write(dir.join("manager"), manager.to_string()).unwrap();
     mirror_releases(dir);
     let curl = dir.join("curl");
-    let script_text = fs::read_to_string(&curl).unwrap().replace("  *) exit 22", "  */guangl/dm-cli/releases/latest) exec /bin/cat manager ;;\n  */guangl/dm-cli/releases/assets/20) exec /bin/cat 20 ;;\n  *) exit 22");
+    let script_text = fs::read_to_string(&curl).unwrap().replace("  *) exit 22", "  */guangl/dameng-cli/releases/latest) exec /bin/cat manager ;;\n  */guangl/dameng-cli/releases/assets/20) exec /bin/cat 20 ;;\n  *) exit 22");
     script(&curl, &script_text);
     let call = |home: &Path, args: &[&str], ok| run(home, dir, dir, args, ok);
     let export = |kit: &str, platform: &str, ok| {
