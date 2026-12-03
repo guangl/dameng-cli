@@ -8,20 +8,20 @@
 - **迁移和离线安装**。支持为指定目标平台打包管理器及 Release 插件。清单保留本机执行名，恢复前检查命名冲突。恢复时，同批插件可以在一个事务中替换程序并交换执行名。
 - **插件开发**。元数据支持 TOML 和 JSON。插件可以声明执行名、用法示例、配置项，以及安装、升级和移除前后的钩子。
 
-**从 v0.2.1 升级**：旧安装记录会自动补全作用域 ID，升级后用 `dm list` 核对完整 ID 和执行名。需要解析列表的脚本请显式调用 `dm list`。相较 v0.2.1，详细表格末尾增加了“命令”列。含本机执行名或待探测版本的 v3 离线包需要 dm 0.2.2 或更高版本。[安装与升级指南](docs/install.md) · [完整变更](https://github.com/guangl/dm-cli/compare/v0.2.1...v0.2.2)
+**从 v0.2.1 升级**：旧安装记录会自动补全作用域 ID，升级后用 `dm list` 核对完整 ID 和执行名。需要解析列表的脚本请显式调用 `dm list`。相较 v0.2.1，详细表格末尾增加了“命令”列。含本机执行名或待探测版本的 v3 离线包需要 dm 0.2.2 或更高版本。[安装与升级指南](docs/install.md) · [完整变更](https://github.com/guangl/dameng-cli/compare/v0.2.1...v0.2.2)
 
 ## v0.2.1 · 2026-12-01
 
-在 Linux ARM64 GNU 平台安装或下载 Release 插件时，优先匹配 GNU 构建。缺少该构建时可以选用 ARM64 musl 包，并校验实际下载文件的 SHA-256。[版本发布](https://github.com/guangl/dm-cli/releases/tag/v0.2.1)
+在 Linux ARM64 GNU 平台安装或下载 Release 插件时，优先匹配 GNU 构建。缺少该构建时可以选用 ARM64 musl 包，并校验实际下载文件的 SHA-256。[版本发布](https://github.com/guangl/dameng-cli/releases/tag/v0.2.1)
 
 ## v0.2.0 · 2026-12-01
 
-管理器命令由 `dm-cli` 改为 `dm`，增加 Linux ARM64 原生发布包。支持从 GitHub Release 安装预编译插件、导出和恢复清单，以及用离线包迁移安装。[版本发布](https://github.com/guangl/dm-cli/releases/tag/v0.2.0)
+管理器命令由 `dm-cli` 改为 `dm`，增加 Linux ARM64 原生发布包。支持从 GitHub Release 安装预编译插件、导出和恢复清单，以及用离线包迁移安装。[版本发布](https://github.com/guangl/dameng-cli/releases/tag/v0.2.0)
 
 ## v0.1.1 · 2026-12-01
 
-按 XDG 约定分开存放配置、插件数据和日志，兼容原管理目录。新增管理器 Release 安装指南和文档站导航。[版本发布](https://github.com/guangl/dm-cli/releases/tag/v0.1.1)
+按 XDG 约定分开存放配置、插件数据和日志，兼容原管理目录。新增管理器 Release 安装指南和文档站导航。[版本发布](https://github.com/guangl/dameng-cli/releases/tag/v0.1.1)
 
 ## v0.1.0 · 2026-12-01
 
-首次发布 Rust 插件管理器 `dm-cli`，支持从本地程序或 GitHub 源码安装独立插件，并查看、更新和移除已安装插件。[版本发布](https://github.com/guangl/dm-cli/releases/tag/v0.1.0)
+首次发布 Rust 插件管理器 `dm-cli`，支持从本地程序或 GitHub 源码安装独立插件，并查看、更新和移除已安装插件。[版本发布](https://github.com/guangl/dameng-cli/releases/tag/v0.1.0)

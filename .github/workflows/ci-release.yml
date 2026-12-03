@@ -11,7 +11,7 @@ permissions:
 
 # In a standalone plugin repository, set the Cargo package, binary and metadata flag.
 env:
-  PACKAGE: dm-cli
+  PACKAGE: dameng-cli
   BINARY: dm
   PROBE_ARG: --version
 
@@ -49,7 +49,7 @@ jobs:
         run: |
           cargo build --release --locked --package "$PACKAGE" --bin "$BINARY" --target "$TARGET"
           "target/$TARGET/release/$BINARY" "$PROBE_ARG"
-          if [[ "$PACKAGE" == "dm-cli" ]]; then
+          if [[ "$PACKAGE" == "dameng-cli" ]]; then
             mkdir -p "$RUNNER_TEMP/installed"
             install -m 755 "target/$TARGET/release/$BINARY" "$RUNNER_TEMP/installed/$BINARY"
             version=$(cargo metadata --format-version 1 --no-deps | jq -er --arg pkg "$PACKAGE" '.packages[] | select(.name == $pkg) | .version')

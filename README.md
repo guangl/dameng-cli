@@ -1,13 +1,13 @@
 # 达梦数据库 Rust 插件管理器
 
-[文档首页](https://guangl.github.io/dm-cli/) · [更新日志](CHANGELOG.md) · [版本发布](https://github.com/guangl/dm-cli/releases)
+[文档首页](https://guangl.github.io/dameng-cli/) · [更新日志](CHANGELOG.md) · [版本发布](https://github.com/guangl/dameng-cli/releases)
 
-`dm` 管理独立编译的 Rust 插件程序，初始列表为空。从 [GitHub Releases](https://github.com/guangl/dm-cli/releases/latest) 下载管理器，或在本仓库运行 `cargo install --path . --locked`。安装后，在任意目录运行 `dm` 即可查看每个插件的运行命令和用途。运行 `dm list` 可查看完整 ID、版本和来源。按名称安装使用 `@作者/插件名`。`show`、`upgrade`、`rollback`、`rename`、`remove` 都接受本机执行名，重名时用完整 ID 选择插件。
+`dm` 管理独立编译的 Rust 插件程序，初始列表为空。从 [GitHub Releases](https://github.com/guangl/dameng-cli/releases/latest) 下载管理器，或运行 `cargo install dameng-cli --locked` 从 crates.io 安装。安装后，在任意目录运行 `dm` 即可查看每个插件的运行命令和用途。运行 `dm list` 可查看完整 ID、版本和来源。按名称安装使用 `@作者/插件名`。`show`、`upgrade`、`rollback`、`rename`、`remove` 都接受本机执行名，重名时用完整 ID 选择插件。
 
 | 使用场景 | 文档 |
 | --- | --- |
 | 下载、校验和安装 dm | [安装管理器](docs/install.md) |
-| 从零编写、验证和升级一个 Rust 插件 | [在线开发文档](https://guangl.github.io/dm-cli/guide.html) · [仓库内阅读](docs/guide.md) |
+| 从零编写、验证和升级一个 Rust 插件 | [在线开发文档](https://guangl.github.io/dameng-cli/guide.html) · [仓库内阅读](docs/guide.md) |
 | 查找命令、参数、默认行为和退出码 | [dm 命令参考](docs/commands.md) |
 | 为独立 Rust 插件编写使用说明 | [log-levels 命令与参数示例](examples/log-levels/README.md) |
 | 建立 GitHub 仓库、验证 PR、发布二进制和升级 | [GitHub 仓库与发布流程](docs/github.md) |

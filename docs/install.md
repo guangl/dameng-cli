@@ -15,7 +15,7 @@ GitHub Release 提供内嵌 DuckDB 的管理器。先运行 `uname -sm` 确认�
 | `Linux x86_64`（GNU/Linux） | `dm-x86_64-unknown-linux-gnu` |
 | `Linux aarch64`（GNU/Linux） | `dm-aarch64-unknown-linux-gnu` |
 
-在[最新 Release](https://github.com/guangl/dm-cli/releases/latest) 中可查看版本说明、实际发布的文件和 `SHA256SUMS`。v0.2.0 起管理器程序名为 `dm`。用 `command -v dm` 确认路径，运行 `dm --version` 核对版本。
+在[最新 Release](https://github.com/guangl/dameng-cli/releases/latest) 中可查看版本说明、实际发布的文件和 `SHA256SUMS`。v0.2.0 起管理器程序名为 `dm`。用 `command -v dm` 确认路径，运行 `dm --version` 核对版本。
 
 ## 下载、校验并安装
 
@@ -31,7 +31,7 @@ GitHub Release 提供内嵌 DuckDB 的管理器。先运行 `uname -sm` 确认�
     "Linux x86_64") asset=dm-x86_64-unknown-linux-gnu ;;
     *) echo "请从源码构建此平台的 dm" >&2; exit 1 ;;
   esac
-  base="https://github.com/guangl/dm-cli/releases/download/$version"
+  base="https://github.com/guangl/dameng-cli/releases/download/$version"
   stage=$(mktemp -d)
   trap 'rm -rf "$stage"' EXIT
   cd "$stage"
@@ -66,6 +66,15 @@ dm list
 
 直接运行 `dm` 即可查看插件命令和用途。还没有安装插件时，会显示目录查询和完整 ID 的安装格式。用 `dm search 日志` 查找日志工具，或用 `dm search` 查看随管理器提供的插件目录。查询可以离线执行，源码安装需要网络、Git 和 Cargo。使用 `dm config` 可以查看配置、日志和 DuckDB 文件的位置。
 
+## 从 crates.io 安装
+
+准备 Rust 和 C++ 编译工具链后运行：
+
+```sh
+cargo install dameng-cli --locked
+dm --version
+```
+
 ## 从源码构建
 
 准备 Git、Rust 和 C++ 编译工具链。在含有 dm 二进制目标的项目根目录执行以下命令，默认安装到 Cargo 的 bin 目录。
@@ -76,7 +85,7 @@ cargo install --path . --locked --bin dm
 
 ## 升级管理器
 
-从 v0.2.1 升级前可查阅[更新日志](https://github.com/guangl/dm-cli/blob/main/CHANGELOG.md)，了解插件 ID 迁移和列表输出的变化。
+从 v0.2.1 升级前可查阅[更新日志](https://github.com/guangl/dameng-cli/blob/main/CHANGELOG.md)，了解插件 ID 迁移和列表输出的变化。
 
 从 Release 安装时，将下载脚本中的版本改为新标签并再次执行。通过 Cargo 安装时，在新版源码目录重新运行安装命令。可用 `dm --version` 核对结果。已安装插件用 `dm upgrade` 升级，或用 `dm upgrade -n` 先预览，详见[命令参考](commands.md)。
 
@@ -112,7 +121,7 @@ dm export --bundle linux-kit --target x86_64-unknown-linux-gnu \
 
 将示例 ID 换成实际发布的插件。可重复使用 `--plugin`。已安装的插件使用登记的仓库、标签和本地执行名。尚未安装的插件按 ID 查找最新 Release，生成包时校验下载摘要，目标机安装时再检查插件 ID 并读取程序声明的版本。省略 `--plugin` 会选中全部已安装插件。跨平台导出需要每项都有对应的 Release 资产，本地文件或 Git 源码安装可以用同平台离线包迁移。
 
-目录内含目标平台的管理器、插件、清单和 SHA256SUMS。跨平台时管理器默认从 dm-cli 的最新 Release 获取，若使用开发构建，可加 `--manager /path/to/target/dm` 指定自己准备的目标平台程序。包含本地执行名或待探测版本的 v3 包需要 dm 0.2.2 或更高版本。把目录复制到目标机后，在目录内运行：
+目录内含目标平台的管理器、插件、清单和 SHA256SUMS。跨平台时管理器默认从 dameng-cli 的最新 Release 获取，若使用开发构建，可加 `--manager /path/to/target/dm` 指定自己准备的目标平台程序。包含本地执行名或待探测版本的 v3 包需要 dm 0.2.2 或更高版本。把目录复制到目标机后，在目录内运行：
 
 ```sh
 sha256sum -c SHA256SUMS

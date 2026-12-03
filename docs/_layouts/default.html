@@ -13,7 +13,7 @@
 <a class="skip" href="#main">跳到正文</a>
 <header class="top"><div class="frame bar">
   <a class="brand" href="{{ '/' | relative_url }}" aria-label="dm 文档首页"><span class="mark" aria-hidden="true">›_</span>dm</a>
-  <nav class="top-links" aria-label="项目链接"><a href="https://github.com/guangl/dm-cli/blob/main/CHANGELOG.md">更新日志</a><a href="https://github.com/guangl/dm-cli/releases/latest">下载 Release</a><a class="repository" href="https://github.com/guangl/dm-cli">GitHub <span aria-hidden="true">↗</span></a></nav>
+  <nav class="top-links" aria-label="项目链接"><a href="https://github.com/guangl/dameng-cli/blob/main/CHANGELOG.md">更新日志</a><a href="https://github.com/guangl/dameng-cli/releases/latest">下载 Release</a><a class="repository" href="https://github.com/guangl/dameng-cli">GitHub <span aria-hidden="true">↗</span></a></nav>
 </div></header>
 {% if page.home %}
 <main id="main">{{ content }}</main>
@@ -27,12 +27,12 @@
       {% assign url = '/' | append: path | append: '.html' %}
       <a href="{{ url | relative_url }}" {% if page.url == url %}aria-current="page"{% endif %}>{{ titles[forloop.index0] }}</a>
     {% endfor %}
-    <a class="releases" href="https://github.com/guangl/dm-cli/releases">发行记录 ↗</a>
+    <a class="releases" href="https://github.com/guangl/dameng-cli/releases">发行记录 ↗</a>
   </nav>
   <article class="prose">{{ content }}</article>
   <nav class="outline" aria-label="本页目录" hidden><strong>本页目录</strong></nav>
 </main>
 {% endif %}
-<footer><div class="frame foot"><a class="brand" href="{{ '/' | relative_url }}"><span class="mark" aria-hidden="true">›_</span>dm</a><a href="https://github.com/guangl/dm-cli/releases">GitHub Releases ↗</a></div></footer>
+<footer><div class="frame foot"><a class="brand" href="{{ '/' | relative_url }}"><span class="mark" aria-hidden="true">›_</span>dm</a><a href="https://github.com/guangl/dameng-cli/releases">GitHub Releases ↗</a></div></footer>
 </body>
 </html>

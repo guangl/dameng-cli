@@ -52,7 +52,7 @@ Release 安装和下载优先匹配目标三元组。仅在 `aarch64-unknown-lin
 | `install` | `--replace` | 替换已有的同 ID 自定义插件，并登记本次来源和构建选项。默认遇到重复 ID 会报错。 |
 | `upgrade` | `-n, --dry-run` | 无参数预览逐项显示可升级项及错误，汇总已是最新、固定提交和来源版本较旧的数量。指定插件时逐项显示版本详情。预览按需刷新索引。默认直接执行升级。 |
 
-安装本地二进制需要可执行文件与本机系统和架构匹配；从 GitHub 构建还需要 Git、Cargo 和 Rust 工具链。管理器目录中的 `config.toml` 支持 `plugins_dir`、`data_dir`、`log.file`、`log.level`，兼容旧版的 `plugin_dir`。插件的更新比较规则、日志级别和配置样例见[项目说明](https://github.com/guangl/dm-cli/blob/main/README.md)。
+安装本地二进制需要可执行文件与本机系统和架构匹配；从 GitHub 构建还需要 Git、Cargo 和 Rust 工具链。管理器目录中的 `config.toml` 支持 `plugins_dir`、`data_dir`、`log.file`、`log.level`，兼容旧版的 `plugin_dir`。插件的更新比较规则、日志级别和配置样例见[项目说明](https://github.com/guangl/dameng-cli/blob/main/README.md)。
 
 插件可通过元数据声明一条用法示例。安装或恢复成功后，示例使用本机实际执行名，包括通过 `--as` 指定或覆盖安装时保留的名称。旧插件省略示例时，来自目录中对应仓库的插件会提示已知用法，其他插件会提示通过 `dm show <本机执行名>` 查看详情。
 
