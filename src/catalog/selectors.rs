@@ -69,7 +69,7 @@ impl Catalog {
     ) -> Result<String> {
         let mut plugin = self.select_installed(selector)?;
         let id = &plugin.info.id;
-        let _lock = crate::hooks::lock(data, id)?;
+        let _lock = crate::plugins::hooks::lock(data, id)?;
         if let Some(name) = name {
             self.check_local_command(id, name)?;
         }

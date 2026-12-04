@@ -1,7 +1,8 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use crate::{completion, release};
+use crate::cli::completion;
+use crate::sources::release;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Parser, Subcommand, ValueEnum};
 use clap_complete::engine::{ArgValueCandidates, ArgValueCompleter, SubcommandCandidates};
@@ -69,7 +70,7 @@ pub enum Action {
         format: InfoFormat,
     },
     /// 从插件目录、本地文件、GitHub 或离线包安装
-    #[command(after_help = crate::discovery::source_install_help(), group(clap::ArgGroup::new("input").required(true).args(["file","github","release","offline"])))]
+    #[command(after_help = crate::plugins::discovery::source_install_help(), group(clap::ArgGroup::new("input").required(true).args(["file","github","release","offline"])))]
     Install(InstallArgs),
     /// 导出插件清单或包含管理器和全部已安装程序的离线包
     Export {

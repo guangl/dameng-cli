@@ -6,8 +6,10 @@ use anyhow::{Result, ensure};
 use futures_util::{StreamExt, stream};
 
 use crate::catalog::{self, IndexObservation, Installed, SourceIndex, SourceKind};
-use crate::config::Config;
-use crate::{blocking, github, install, release};
+use crate::plugins::install;
+use crate::runtime::blocking;
+use crate::runtime::config::Config;
+use crate::sources::{github, release};
 
 async fn probe(plugins: &Path, plugin: &Installed, now: u64) -> Result<SourceIndex> {
     log::debug!(

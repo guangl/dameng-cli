@@ -9,11 +9,11 @@ use tempfile::TempDir;
 use super::manifest::{Entry, Manifest};
 use super::parent;
 use crate::catalog::{Catalog, Installed, validate_id};
-use crate::checksum::{hash_file, sha256};
-use crate::config::Config;
-use crate::diagnostics::outln;
-use crate::discovery;
-use crate::release::{self, TARGET};
+use crate::plugins::discovery;
+use crate::runtime::checksum::{hash_file, sha256};
+use crate::runtime::config::Config;
+use crate::runtime::diagnostics::outln;
+use crate::sources::release::{self, TARGET};
 
 fn check_destination(destination: &Path) -> Result<()> {
     ensure!(

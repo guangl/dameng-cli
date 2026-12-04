@@ -110,7 +110,7 @@ fn backfill_declared_commands(conn: &Connection, table: &str) -> Result<()> {
 }
 
 fn create_schema(conn: &Connection) -> Result<()> {
-    conn.execute_batch(include_str!("../catalog.sql"))?;
+    conn.execute_batch(include_str!("schema.sql"))?;
     conn.execute("INSERT INTO dm_catalog_meta VALUES (?)", [SCHEMA_VERSION])?;
     Ok(())
 }

@@ -7,9 +7,11 @@ use anyhow::{Context, Result};
 
 use crate::catalog::Catalog;
 use crate::cli::Action;
-use crate::config::Config;
-use crate::diagnostics::outln;
-use crate::{blocking, discovery, dispatch, install, transfer, updates};
+use crate::plugins::{discovery, dispatch, install, updates};
+use crate::runtime::blocking;
+use crate::runtime::config::Config;
+use crate::runtime::diagnostics::outln;
+use crate::transfer;
 
 pub use inspect::overview;
 

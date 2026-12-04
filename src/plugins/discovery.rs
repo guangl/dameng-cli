@@ -1,6 +1,6 @@
 use crate::catalog::{Catalog, PluginInfo, is_builtin};
-use crate::config::Config;
-use crate::diagnostics::outln;
+use crate::runtime::config::Config;
+use crate::runtime::diagnostics::outln;
 use anyhow::{Result, bail};
 use std::path::Path;
 
@@ -129,9 +129,9 @@ pub fn print_example(config: &Config, info: &PluginInfo, home: Option<&Path>) ->
             return Ok(());
         }
         Ok(None) => return Ok(()),
-        Err(err) => {
-            crate::diagnostics::warn(err.context(format!("暂无法显示 {} 的示例命令", info.id)))
-        }
+        Err(err) => crate::runtime::diagnostics::warn(
+            err.context(format!("暂无法显示 {} 的示例命令", info.id)),
+        ),
     }
     outln!("查看插件详情：{prefix} show {}", info.id)?;
     Ok(())
@@ -166,7 +166,7 @@ pub fn print_first_install(prefix: &str) -> Result<()> {
 }
 
 pub fn print_getting_started() {
-    crate::diagnostics::stderr(format_args!(
+    crate::runtime::diagnostics::stderr(format_args!(
         "还没有安装插件。运行 dm search 查看插件目录。"
     ));
 }
@@ -187,7 +187,7 @@ pub fn search(keywords: &[String], installed: &[(PluginInfo, String)], prefix: &
         })
         .peekable();
     if matches.peek().is_none() {
-        crate::diagnostics::stderr(format_args!(
+        crate::runtime::diagnostics::stderr(format_args!(
             "插件目录中没有匹配的插件。运行 {prefix} search 查看全部条目。"
         ));
         return Ok(());

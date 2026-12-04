@@ -6,7 +6,7 @@ use anyhow::{Context, Result, ensure};
 use tokio::process::Command;
 
 use super::executable_suffix;
-use crate::blocking;
+use crate::runtime::blocking;
 
 // Only read the named executable. Archive paths never become filesystem destinations.
 struct ProgramMember {

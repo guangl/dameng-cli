@@ -30,7 +30,7 @@ impl Catalog {
     pub async fn lookup(data: &Path, id: &str) -> Result<Option<Installed>> {
         let data = data.to_owned();
         let id = id.to_owned();
-        crate::blocking(move || Self::read(&data)?.installed(&id)).await
+        crate::runtime::blocking(move || Self::read(&data)?.installed(&id)).await
     }
 
     fn connect(dir: &Path, lock: File, mode: AccessMode) -> Result<Self> {

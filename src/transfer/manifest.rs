@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::RestoreInput;
 use crate::catalog::{Source, SourceKind, migrate_id, validate_id, validate_local_command};
-use crate::{github, release::TARGET};
+use crate::sources::{github, release::TARGET};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Manifest {

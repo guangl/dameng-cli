@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 
-use crate::blocking;
 use crate::catalog::Catalog;
-use crate::config::Config;
-use crate::diagnostics::outln;
-use crate::hooks::{self, Hook};
+use crate::plugins::hooks::{self, Hook};
+use crate::runtime::blocking;
+use crate::runtime::config::Config;
+use crate::runtime::diagnostics::outln;
 use candidate::temporary_program;
 
 pub use candidate::{Candidate, require_program, source_info};
@@ -86,7 +86,7 @@ fn discard(path: PathBuf) {
     if let Err(e) = fs::remove_file(&path)
         && e.kind() != std::io::ErrorKind::NotFound
     {
-        crate::diagnostics::warn(
+        crate::runtime::diagnostics::warn(
             anyhow::Error::from(e).context(format!("旧程序 {} 清理失败", path.display())),
         );
     }

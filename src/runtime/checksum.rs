@@ -5,7 +5,7 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 
-use crate::blocking;
+use crate::runtime::blocking;
 
 pub fn sha256(path: &Path) -> Result<String> {
     let mut input = File::open(path).with_context(|| format!("读取 {}", path.display()))?;

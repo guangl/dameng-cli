@@ -5,7 +5,7 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::hooks::Hook;
+use crate::plugins::hooks::Hook;
 
 const GITHUB_PREFIX: &str = "https://github.com/";
 

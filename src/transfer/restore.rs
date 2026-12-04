@@ -6,10 +6,11 @@ use anyhow::{Context, Result, ensure};
 use super::RestoreInput;
 use super::manifest::{Entry, RestoreManifest};
 use crate::catalog::{Catalog, Installed, PluginInfo, Source};
-use crate::config::Config;
-use crate::diagnostics::outln;
-use crate::install::{self, Candidate};
-use crate::{blocking, checksum, discovery};
+use crate::plugins::discovery;
+use crate::plugins::install::{self, Candidate};
+use crate::runtime::config::Config;
+use crate::runtime::diagnostics::outln;
+use crate::runtime::{blocking, checksum};
 
 struct PreparedRestore {
     candidate: Candidate,

@@ -5,8 +5,9 @@ use anyhow::{Context, Result, ensure};
 use semver::Version;
 
 use crate::catalog::{GitBuild, Installed, Source, SourceIndex, SourceKind};
-use crate::config::Config;
-use crate::{github, install, release};
+use crate::plugins::install;
+use crate::runtime::config::Config;
+use crate::sources::{github, release};
 
 use super::Operation;
 
