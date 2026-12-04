@@ -6,9 +6,9 @@ use anyhow::Result;
 
 use crate::catalog::{self, Catalog};
 use crate::cli::{ConfigPath, InfoFormat};
-use crate::config::Config;
-use crate::diagnostics::{outln, output};
-use crate::{discovery, install};
+use crate::plugins::{discovery, install};
+use crate::runtime::config::Config;
+use crate::runtime::diagnostics::{outln, output};
 
 pub fn overview(config: &Config, home: Option<&Path>) -> Result<()> {
     let items = Catalog::read(&config.data)?.list()?;

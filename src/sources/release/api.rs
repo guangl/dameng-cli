@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use tokio::process::Command;
 
 use super::{Asset, Release};
-use crate::github::repo_slug;
+use crate::sources::github::repo_slug;
 
 fn api(repo: &str) -> Result<String> {
     Ok(format!(
@@ -64,7 +64,7 @@ pub async fn lookup(repo: &str, tag: Option<&str>) -> Result<Release> {
         .await
         .context("无法启动 curl")?;
     if !out.status.success() {
-        return Err(crate::diagnostics::CurlFailure(out.status)).with_context(|| {
+        return Err(crate::runtime::diagnostics::CurlFailure(out.status)).with_context(|| {
             format!(
                 "读取 {repo} Release 失败（{}）：{}",
                 tag.unwrap_or("latest"),
@@ -96,13 +96,15 @@ impl Asset {
         .wait_with_output()
         .await?;
         if !output.status.success() {
-            return Err(crate::diagnostics::CurlFailure(output.status)).with_context(|| {
-                format!(
-                    "下载 {} 失败：{}",
-                    self.name,
-                    String::from_utf8_lossy(&output.stderr).trim()
-                )
-            });
+            return Err(crate::runtime::diagnostics::CurlFailure(output.status)).with_context(
+                || {
+                    format!(
+                        "下载 {} 失败：{}",
+                        self.name,
+                        String::from_utf8_lossy(&output.stderr).trim()
+                    )
+                },
+            );
         }
         Ok(tmp)
     }

@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use tokio::process::Command;
 
 use crate::catalog::{GitBuild, Source};
-use crate::install::Candidate;
+use crate::plugins::install::Candidate;
 
 pub fn repo_slug(repo: &str) -> Result<&str> {
     let repo = repo

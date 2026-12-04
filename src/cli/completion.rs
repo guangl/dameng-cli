@@ -1,6 +1,6 @@
 use crate::catalog::{Catalog, is_builtin};
-use crate::config::Config;
-use crate::discovery::DIRECTORY;
+use crate::plugins::discovery::DIRECTORY;
+use crate::runtime::config::Config;
 use anyhow::Result;
 use clap_complete::engine::{CompletionCandidate, PathCompleter, ValueCompleter};
 use clap_complete::env::{Bash, Elvish, EnvCompleter, Fish, Powershell, Shells, Zsh};

@@ -4,9 +4,10 @@ use anyhow::{Context, Result};
 
 use super::manifest::Entry;
 use crate::catalog::{Installed, Source, SourceKind};
-use crate::config::Config;
-use crate::install::Candidate;
-use crate::{checksum, github, release};
+use crate::plugins::install::Candidate;
+use crate::runtime::checksum;
+use crate::runtime::config::Config;
+use crate::sources::{github, release};
 
 pub enum RestoreInput<'a> {
     Bundle(&'a Path),

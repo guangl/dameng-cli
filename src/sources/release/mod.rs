@@ -7,9 +7,9 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 
 use crate::catalog::Source;
-use crate::checksum;
-use crate::github;
-use crate::install::Candidate;
+use crate::plugins::install::Candidate;
+use crate::runtime::checksum;
+use crate::sources::github;
 
 pub use api::lookup;
 

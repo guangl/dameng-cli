@@ -5,7 +5,7 @@ use std::process::Command;
 use anyhow::{Context, Result};
 
 use crate::catalog::Catalog;
-use crate::config::Config;
+use crate::runtime::config::Config;
 
 pub fn run(config: &Config, name: &str, args: &[OsString], home: Option<&Path>) -> Result<()> {
     // Hold the shared lock through launch so a concurrent upgrade cannot unlink the executable.

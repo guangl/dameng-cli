@@ -6,7 +6,7 @@ use tempfile::TempPath;
 use tokio::process::Command;
 
 use crate::catalog::PluginInfo;
-use crate::checksum;
+use crate::runtime::checksum;
 
 async fn read_info(path: &Path) -> Result<PluginInfo> {
     log::trace!("读取插件元数据 {}", path.display());

@@ -5,10 +5,10 @@ use anyhow::{Context, Result, ensure};
 use tempfile::TempPath;
 
 use super::{Candidate, discard, executable_name};
-use crate::blocking;
 use crate::catalog::{Catalog, Installed, PluginInfo, Source, validate_id};
-use crate::config::Config;
-use crate::hooks::{self, Hook};
+use crate::plugins::hooks::{self, Hook};
+use crate::runtime::blocking;
+use crate::runtime::config::Config;
 
 pub enum Publish {
     Install { replace: bool },

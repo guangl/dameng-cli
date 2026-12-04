@@ -20,7 +20,7 @@ pub fn output(args: fmt::Arguments<'_>) -> Result<()> {
 
 macro_rules! outln {
     ($($arg:tt)*) => {
-        $crate::diagnostics::output(format_args!("{}\n", format_args!($($arg)*)))
+        $crate::runtime::diagnostics::output(format_args!("{}\n", format_args!($($arg)*)))
     };
 }
 

@@ -1,35 +1,17 @@
 mod catalog;
-mod checksum;
 mod cli;
-mod commands;
-mod completion;
-mod config;
-mod diagnostics;
-mod discovery;
-mod dispatch;
-mod github;
-mod hooks;
-mod install;
-mod logging;
-mod release;
+mod plugins;
+mod runtime;
+mod sources;
 mod transfer;
-mod updates;
 
 use std::process::ExitCode;
 use std::time::Instant;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::{CommandFactory, FromArgMatches};
-use cli::Cli;
-use config::Config;
-
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T> + Send + 'static,
-) -> Result<T> {
-    tokio::task::spawn_blocking(work)
-        .await
-        .context("后台任务中断")?
-}
+use cli::{Cli, commands, completion};
+use runtime::{config::Config, diagnostics, logging};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {

@@ -4,10 +4,12 @@ use anyhow::{Context, Result, ensure};
 
 use crate::catalog::{Catalog, Source};
 use crate::cli::InstallArgs;
-use crate::config::Config;
-use crate::diagnostics::outln;
-use crate::install::{Candidate, Publish};
-use crate::{discovery, github, release, transfer};
+use crate::plugins::discovery;
+use crate::plugins::install::{Candidate, Publish};
+use crate::runtime::config::Config;
+use crate::runtime::diagnostics::outln;
+use crate::sources::{github, release};
+use crate::transfer;
 
 pub(super) async fn install(config: &Config, args: InstallArgs, home: Option<&Path>) -> Result<()> {
     if let Some(path) = args.offline {

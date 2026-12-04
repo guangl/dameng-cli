@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 
 use anyhow::{Result, ensure};
 
-use crate::blocking;
 use crate::catalog::Catalog;
-use crate::config::Config;
-use crate::diagnostics::outln;
+use crate::runtime::blocking;
+use crate::runtime::config::Config;
+use crate::runtime::diagnostics::outln;
 use upgrade::{Outcome, process_plugin};
 
 #[derive(Clone, Copy)]
@@ -57,9 +57,9 @@ pub async fn process(config: &Config, ids: Vec<String>, operation: Operation) ->
             }
             Err(e) => {
                 failed += 1;
-                let message = crate::diagnostics::describe(&e);
+                let message = crate::runtime::diagnostics::describe(&e);
                 log::error!("{name} {message}");
-                crate::diagnostics::stderr(format_args!("{name}  {message}"));
+                crate::runtime::diagnostics::stderr(format_args!("{name}  {message}"));
             }
         }
     }
