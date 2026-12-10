@@ -53,6 +53,10 @@ fn install_binary_and_manage_lifecycle() {
     let installed = call(dir, &["install", path, "--as", "logs"], true);
     assert!(installed.contains("dm logs --help"));
     assert!(call(dir, &["logs", "--help"], true).contains("sample.log"));
+    for flag in ["-h", "--help"] {
+        assert!(call(dir, &["run", flag], true).contains("Usage: dm run"));
+        assert!(call(dir, &["run", "logs", flag], true).contains("sample.log"));
+    }
     assert!(call(dir, &["logs", "-h"], true).contains("UTF-8"));
     #[cfg(unix)]
     {
@@ -148,7 +152,7 @@ fn github_upgrades_tracking_install_and_respects_pins() {
         fs::copy(example().join(file), repo.join(file)).unwrap();
     }
     let git = |args: &[&str]| checked(Command::new("git").current_dir(&repo).args(args));
-    git(&["init", "-q"]);
+    git(&["init", "-q", "-b", "main"]);
     git(&["add", "."]);
     git(&[
         "-c",
@@ -185,7 +189,7 @@ fn github_upgrades_tracking_install_and_respects_pins() {
         "--github",
         "test/log-levels",
         "--rev",
-        rev.trim(),
+        "refs/heads/main",
         "--package",
         "log-levels",
         "--bin",
@@ -235,6 +239,29 @@ fn github_upgrades_tracking_install_and_respects_pins() {
         "-qam",
         "second",
     ]);
+    let old_manifest = manifest.replace(rev.trim(), "refs/heads/main");
+    fs::write(dir.join("legacy-ref.toml"), old_manifest).unwrap();
+    let clean = dir.join("after-ref-moved");
+    assert!(
+        call(
+            dir,
+            &[
+                "--home",
+                clean.to_str().unwrap(),
+                "restore",
+                "legacy-ref.toml"
+            ],
+            false
+        )
+        .contains("离线包")
+    );
+    checked(
+        github()
+            .env("CARGO_HOME", dir.join("clean-cache"))
+            .env("DAMENG_CLI_HOME", &clean)
+            .args(["restore", "pinned.toml"]),
+    );
+    assert!(call(&clean, &["log-levels", "--dameng-plugin-info"], true).contains("日志级别统计"));
     assert!(checked(github().arg("up")).contains("可升级"));
     assert!(!call(dir, &["show", "@guangl/log-levels"], true).contains("日志新版"));
     assert!(checked(github().arg("upgrade")).contains("已升级"));

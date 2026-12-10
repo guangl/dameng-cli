@@ -17,12 +17,11 @@ pub use inspect::overview;
 
 pub async fn execute(config: Config, action: Action, home: Option<&Path>) -> Result<()> {
     match action {
-        Action::Plugin(words) => {
+        Action::Plugin(words) | Action::Run { words } => {
             let (name, args) = words.split_first().context("缺少插件名")?;
             let name = name.to_str().context("插件名需要 UTF-8")?;
             dispatch::run(&config, name, args, home)
         }
-        Action::Run { command, args } => dispatch::run(&config, &command, &args, home),
         Action::Rename { selector, name, .. } => {
             let command = blocking(move || {
                 Catalog::open(&config.data)?.rename_command(

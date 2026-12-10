@@ -35,12 +35,11 @@ pub struct Cli {
 #[derive(Subcommand)]
 pub enum Action {
     /// 按插件命令名或完整 ID 运行，其余参数传给插件
-    #[command(disable_help_flag = true)]
+    #[command(override_usage = "dm run [OPTIONS] <COMMAND> [ARGS]...")]
     Run {
-        #[arg(add = ArgValueCandidates::new(completion::runnable))]
-        command: String,
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<OsString>,
+        #[arg(value_name = "COMMAND", required = true, num_args = 1.., trailing_var_arg = true,
+              add = ArgValueCandidates::new(completion::runnable))]
+        words: Vec<OsString>,
     },
     #[command(external_subcommand)]
     Plugin(Vec<OsString>),
