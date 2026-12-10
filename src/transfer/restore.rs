@@ -48,8 +48,29 @@ struct RestorePlan {
 }
 
 impl RestorePlan {
-    fn keep_installed(&mut self, old: &Installed, rename: Option<&String>) -> Result<()> {
+    fn keep_installed(
+        &mut self,
+        _config: &Config,
+        old: &Installed,
+        rename: Option<&String>,
+    ) -> Result<()> {
         let id = &old.info.id;
+        #[cfg(unix)]
+        {
+            use std::ffi::CString;
+            use std::os::unix::ffi::OsStrExt;
+            let path = _config.plugins.join(&old.executable);
+            let name = CString::new(path.as_os_str().as_bytes())?;
+            // SAFETY: name is a live NUL-terminated filesystem path.
+            if unsafe { libc::access(name.as_ptr(), libc::X_OK) } != 0 {
+                return Err(std::io::Error::last_os_error()).with_context(|| {
+                    format!(
+                        "{id} 的程序缺少执行权限，请检查 {} 的权限后重试",
+                        path.display()
+                    )
+                });
+            }
+        }
         if let Some(name) = rename {
             self.renames
                 .insert(id.to_owned(), (old.clone(), name.clone()));
@@ -88,7 +109,7 @@ impl RestorePlan {
                 checksum::verify(&bundle.join("plugins").join(relative_path), &entry.sha256)
                     .await?;
             }
-            return self.keep_installed(old, rename);
+            return self.keep_installed(config, old, rename);
         }
 
         let (mut candidate, actual_origin) = input
@@ -114,7 +135,7 @@ impl RestorePlan {
                 && installed.is_file()
                 && candidate.same_binary(&installed).await?
             {
-                return self.keep_installed(old, rename);
+                return self.keep_installed(config, old, rename);
             }
             ensure!(replace, "{} 已安装且与清单不同，需要 --replace", entry.id);
         }

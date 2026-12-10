@@ -31,6 +31,10 @@ pub fn git_url(repo: &str) -> Result<String> {
     Ok(format!("https://github.com/{}.git", repo_slug(repo)?))
 }
 
+fn is_commit_sha(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && value.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
 pub async fn head(url: &str) -> Result<String> {
     log::debug!("查询 Git HEAD {url}");
     let result = Command::new("git")
@@ -49,14 +53,30 @@ pub async fn head(url: &str) -> Result<String> {
         .split_once(char::is_whitespace)
         .context("远程仓库未返回 HEAD")?
         .0;
-    ensure!(
-        matches!(sha.len(), 40 | 64) && sha.bytes().all(|c| c.is_ascii_hexdigit()),
-        "无效的 Git 提交"
-    );
+    ensure!(is_commit_sha(sha), "无效的 Git 提交");
     Ok(sha.into())
 }
 
 pub async fn build(plugins: &Path, url: &str, build: &GitBuild) -> Result<Candidate> {
+    // Older manifests may contain an abbreviated commit or a movable ref.
+    let revision = &build.revision;
+    ensure!(
+        (4..=64).contains(&revision.len()) && revision.bytes().all(|c| c.is_ascii_hexdigit()),
+        "旧记录缺少固定 Git 提交，请用原机器导出的离线包恢复"
+    );
+    let (candidate, resolved) = build_resolved(plugins, url, build).await?;
+    ensure!(
+        resolved.starts_with(&revision.to_ascii_lowercase()),
+        "Git 提交与清单不匹配"
+    );
+    Ok(candidate)
+}
+
+async fn build_resolved(
+    plugins: &Path,
+    url: &str,
+    build: &GitBuild,
+) -> Result<(Candidate, String)> {
     let stage = tempfile::tempdir()?;
     log::debug!("编译 GitHub 插件 {url} rev={}", build.revision);
     let mut cargo = Command::new("cargo");
@@ -85,7 +105,23 @@ pub async fn build(plugins: &Path, url: &str, build: &GitBuild) -> Result<Candid
     let [binary] = binaries.as_slice() else {
         anyhow::bail!("需要一个插件程序；可用 --bin 指定二进制目标");
     };
-    Candidate::prepare(plugins, binary).await
+    let resolved = cargo_install_revision(stage.path())?;
+    Ok((Candidate::prepare(plugins, binary).await?, resolved))
+}
+
+fn cargo_install_revision(root: &Path) -> Result<String> {
+    // Cargo records its resolved commit in the fresh, single-package install root.
+    let receipt: toml::Table = toml::from_str(&fs::read_to_string(root.join(".crates.toml"))?)?;
+    let revision = receipt
+        .get("v1")
+        .and_then(|v| v.as_table())
+        .filter(|packages| packages.len() == 1)
+        .and_then(|packages| packages.keys().next())
+        .and_then(|key| key.strip_suffix(')')?.rsplit_once('#'))
+        .map(|(_, sha)| sha)
+        .filter(|sha| is_commit_sha(sha))
+        .context("Cargo 安装记录缺少已构建的 Git 提交")?;
+    Ok(revision.to_owned())
 }
 
 pub async fn prepare(
@@ -96,19 +132,22 @@ pub async fn prepare(
     bin: Option<String>,
 ) -> Result<(Candidate, Source)> {
     let url = git_url(repo)?;
-    let (revision, source) = match rev {
-        Some(rev) => {
-            let source = format!("{url}@{rev}");
-            (rev, source)
-        }
-        None => (head(&url).await?, url.clone()),
-    };
-    let options = GitBuild {
-        revision,
+    let pinned = rev.is_some();
+    let mut options = GitBuild {
+        revision: match rev {
+            Some(revision) => revision,
+            None => head(&url).await?,
+        },
         package,
         bin,
     };
-    let candidate = build(plugins, &url, &options).await?;
+    let (candidate, resolved) = build_resolved(plugins, &url, &options).await?;
+    options.revision = resolved;
+    let source = if pinned {
+        format!("{url}@{}", options.revision)
+    } else {
+        url
+    };
     Ok((
         candidate,
         Source {

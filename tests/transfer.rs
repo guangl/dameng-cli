@@ -35,6 +35,31 @@ fn plugin(id: &str, version: &str) -> String {
 }
 
 #[test]
+fn restore_rejects_an_installed_program_without_execute_permission() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let call = |args: &[&str], ok| run(dir, dir, dir, args, ok);
+    fs::create_dir(dir.join("@test")).unwrap();
+    script(&dir.join("@test/tool"), &plugin("@test/tool", "1"));
+    call(&["install", "./@test/tool"], true);
+    call(&["export", "plugins.toml"], true);
+    call(&["export", "--bundle", "kit"], true);
+    let installed = call(&["show", "tool", "--path"], true);
+    fs::set_permissions(installed.trim(), fs::Permissions::from_mode(0o600)).unwrap();
+    for args in [
+        &["restore", "plugins.toml"][..],
+        &["restore", "plugins.toml", "--files-dir", ".", "--replace"],
+        &["install", "--offline", "kit"],
+    ] {
+        let err = call(args, false);
+        assert!(err.contains("执行权限"), "{err}");
+    }
+    fs::set_permissions(installed.trim(), fs::Permissions::from_mode(0o700)).unwrap();
+    call(&["restore", "plugins.toml"], true);
+    call(&["tool", "--dameng-plugin-info"], true);
+}
+
+#[test]
 fn offline_restore_checks_all_inputs_and_runs_without_network_tools() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
@@ -1387,6 +1412,8 @@ if [ -f simulate-rollback ]; then
 fi
 /bin/mkdir -p "$out"
 /bin/cp source "$out/reentrant"
+read -r sha ref < revision
+printf '[v1]\n"reentrant 1.0.0 (git+https://github.com/test/reentrant.git#%s)" = ["reentrant"]\n' "$sha" > "$2/.crates.toml"
 "#,
     );
     fs::write(dir.join("revision"), format!("{}\tHEAD\n", "1".repeat(40))).unwrap();

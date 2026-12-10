@@ -47,7 +47,7 @@ Release 安装和下载优先匹配目标三元组。仅在 `aarch64-unknown-lin
 | 顶层 | `-V, --version` | 显示管理器版本。插件版本用 `show <执行名或完整 ID>` 查看。 |
 | `install` | `<文件路径、短名或完整 ID>`、`--github <仓库>`、`--release <仓库>`、`--offline <目录>` | 四种来源选择一种。仓库接受 `OWNER/REPO`、GitHub HTTPS 地址及其 `.git` 形式。 |
 | Release 安装和下载 | `--tag <TAG>` | 按仓库发布的标签选版本，如 `dm install @guangl/sqllog2db --tag v4.0.0`。省略时选最新 Release。`dm show` 可核对已安装的标签，后续 `dm upgrade` 仍跟踪最新 Release。 |
-| GitHub 安装 | `--rev <COMMIT>` | 固定到指定提交，建议使用完整 SHA。省略则跟踪默认分支的 HEAD。 |
+| GitHub 安装 | `--rev <COMMIT>` | 固定到 Cargo 实际构建的完整提交 SHA。即使传入分支引用，导出和恢复也使用该次构建的提交。旧清单若只记录了可移动的引用，请从原机器导出离线包恢复。省略此选项时跟踪默认分支的 HEAD。 |
 | GitHub 安装 | `--package <PACKAGE>` | 指定 Cargo 工作区中的包名，取自该包的 `Cargo.toml`。 |
 | GitHub 安装 | `--bin <BIN>` | 指定 Cargo 二进制目标名，适用于一个包提供多个程序。最终需要选出一个程序。 |
 | `show <执行名或完整 ID>` | `--path` | 输出已安装插件的可执行文件绝对路径。可用 `"$(dm show @guangl/dm-database-upgrade-remind --path)" --help` 调用托管程序。 |
