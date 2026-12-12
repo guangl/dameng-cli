@@ -53,7 +53,7 @@ pub(super) async fn process_plugin(
         SourceKind::Release { repo, tag } => {
             upgrade_release(config, plugin, repo, tag, latest, apply).await
         }
-        SourceKind::GitHub { url } => upgrade_git(config, plugin, url, latest, apply).await,
+        SourceKind::GitHub { .. } => upgrade_git(config, plugin, latest, apply).await,
         SourceKind::File(path) => upgrade_file(config, plugin, path, latest, apply).await,
     }
 }
@@ -82,12 +82,11 @@ async fn upgrade_release(
 async fn upgrade_git(
     config: &Config,
     plugin: &Installed,
-    url: &str,
     latest: &str,
     apply: bool,
 ) -> Result<Outcome> {
     ensure!(
-        matches!(latest.len(), 40 | 64) && latest.bytes().all(|c| c.is_ascii_hexdigit()),
+        github::is_commit_sha(latest),
         "索引提交无效，请重新运行 dm update"
     );
     if plugin
@@ -106,12 +105,11 @@ async fn upgrade_git(
         revision: latest.to_owned(),
         ..plugin.origin.build.clone().unwrap_or_default()
     };
-    let url = github::git_url(url)?;
-    let candidate = github::build(&config.plugins, &url, &build).await?;
     let origin = Source {
         build: Some(build),
         ..plugin.origin.clone()
     };
+    let candidate = github::build(&config.plugins, &origin).await?;
     candidate
         .publish(config, origin, install::Publish::Upgrade(plugin))
         .await?;

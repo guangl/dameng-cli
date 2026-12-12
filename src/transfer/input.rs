@@ -67,16 +67,10 @@ impl RestoreInput<'_> {
         let expected_hash = same_target.then_some(entry.sha256.as_str());
         let origin = &entry.origin;
         match origin.kind() {
-            SourceKind::GitHub { url } => {
-                let build = origin
-                    .build
-                    .as_ref()
-                    .context("旧记录缺少 Git 提交，请用离线包恢复，或在源机器重新安装后再导出")?;
-                Ok((
-                    github::build(&config.plugins, &github::git_url(url)?, build).await?,
-                    origin.clone(),
-                ))
-            }
+            SourceKind::GitHub { .. } => Ok((
+                github::build(&config.plugins, origin).await?,
+                origin.clone(),
+            )),
             SourceKind::Release { repo, tag } => {
                 release::prepare(&config.plugins, repo, Some(tag), expected_hash).await
             }

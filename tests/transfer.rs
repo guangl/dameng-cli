@@ -36,6 +36,8 @@ fn plugin(id: &str, version: &str) -> String {
 
 #[path = "transfer/commands.rs"]
 mod commands;
+#[path = "transfer/git.rs"]
+mod git;
 #[path = "transfer/lifecycle.rs"]
 mod lifecycle;
 #[path = "transfer/releases.rs"]

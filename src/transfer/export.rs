@@ -62,7 +62,7 @@ pub fn export(config: &Config, destination: &Path, bundle: bool) -> Result<()> {
             });
         }
     }
-    let manifest = Manifest::new(TARGET, entries);
+    let manifest = Manifest::new(TARGET, entries)?;
     if let Some(stage) = staging {
         let manager = format!("dm{}", std::env::consts::EXE_SUFFIX);
         fs::copy(std::env::current_exe()?, stage.path().join(&manager))?;
@@ -221,7 +221,7 @@ pub async fn release_bundle(
     for (id, installed) in plugins {
         entries.push(download_entry(stage.path(), target, id, installed.as_ref()).await?);
     }
-    let manifest = Manifest::new(target, entries);
+    let manifest = Manifest::new(target, entries)?;
     let name = stage_manager(stage.path(), target, manager, manifest.format).await?;
     finish_bundle(&stage, destination, name, &manifest)?;
     outln!("已导出 {}", destination.display())?;

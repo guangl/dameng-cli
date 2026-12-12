@@ -164,6 +164,13 @@ fn restore_rejects_invalid_manifests_before_installing_any_entry() {
         assert!(error.contains(expected), "{error}");
         assert_eq!(run(&home, dir, dir, &["list"], true).lines().count(), 1);
     };
+    let mut invalid_tag = valid.clone();
+    let release = invalid_tag["plugins"].as_array_mut().unwrap()[0]
+        .as_table_mut()
+        .unwrap();
+    release.insert("source".into(), "https://github.com/test/good".into());
+    release.insert("release_tag".into(), "..".into());
+    check(&invalid_tag, "无效的 Release 标签");
     let mut wrong_version = valid.clone();
     wrong_version["plugins"].as_array_mut().unwrap()[0]["version"] = "9".into();
     check(&wrong_version, "插件元数据与清单不匹配");

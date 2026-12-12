@@ -11,7 +11,7 @@ use crate::plugins::install::Candidate;
 use crate::runtime::checksum;
 use crate::sources::github;
 
-pub use api::lookup;
+pub use api::{lookup, validate_tag};
 
 pub const TARGET: &str = env!("DM_TARGET");
 

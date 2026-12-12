@@ -5,7 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use super::RestoreInput;
 use crate::catalog::{Source, SourceKind, migrate_id, validate_id, validate_local_command};
-use crate::sources::{github, release::TARGET};
+use crate::sources::{
+    github,
+    release::{self, TARGET},
+};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Manifest {
@@ -51,10 +54,12 @@ impl Entry {
         let origin = &self.origin;
         match origin.kind() {
             SourceKind::GitHub { url } => {
-                github::git_url(url)?;
+                github::repo_slug(url)?;
+                github::validate_pin(origin)?;
             }
-            SourceKind::Release { repo, .. } => {
-                github::git_url(repo)?;
+            SourceKind::Release { repo, tag } => {
+                github::repo_slug(repo)?;
+                release::validate_tag(tag)?;
                 ensure!(origin.build.is_none(), "Release 记录含有源码构建选项");
             }
             SourceKind::File(path) => ensure!(
@@ -67,7 +72,7 @@ impl Entry {
 }
 
 impl Manifest {
-    pub(super) fn new(target: &str, plugins: Vec<Entry>) -> Self {
+    pub(super) fn new(target: &str, plugins: Vec<Entry>) -> Result<Self> {
         // Older managers must reject records whose command name or version semantics they cannot preserve.
         let format = if plugins
             .iter()
@@ -77,11 +82,36 @@ impl Manifest {
         } else {
             2
         };
-        Self {
+        let manifest = Self {
             format,
             target: target.into(),
             plugins,
+        };
+        manifest.validate()?;
+        Ok(manifest)
+    }
+
+    // Both directions use the same rules. Never publish a manifest the reader
+    // would reject, even when the source catalog predates these checks.
+    fn validate(&self) -> Result<()> {
+        let mut ids = BTreeSet::new();
+        let mut aliases = BTreeSet::new();
+        for entry in &self.plugins {
+            entry
+                .validate()
+                .with_context(|| format!("检查清单中的插件 {}", entry.id))?;
+            ensure!(
+                entry.version.is_some()
+                    || (self.format == 3
+                        && matches!(entry.origin.kind(), SourceKind::Release { .. })),
+                "清单缺少插件版本"
+            );
+            if let Some(alias) = &entry.local_command {
+                ensure!(aliases.insert(alias), "清单中命令名 {alias} 重复");
+            }
+            ensure!(ids.insert(&entry.id), "清单中插件 {} 重复", entry.id);
         }
+        Ok(())
     }
 }
 
@@ -97,7 +127,7 @@ impl RestoreManifest {
             RestoreInput::Manifest { path, .. } => path.to_path_buf(),
         };
         let offline = matches!(input, RestoreInput::Bundle(_));
-        let manifest: Manifest = toml::from_str(
+        let mut manifest: Manifest = toml::from_str(
             &tokio::fs::read_to_string(&manifest_path)
                 .await
                 .with_context(|| format!("读取清单 {}", manifest_path.display()))?,
@@ -118,28 +148,28 @@ impl RestoreManifest {
             "恢复清单 plugins={} offline={offline}",
             manifest.plugins.len()
         );
-        let mut ids = BTreeSet::new();
-        let mut aliases = BTreeSet::new();
-        let mut entries = Vec::new();
-        for mut entry in manifest.plugins {
-            let relative_path = entry.id.clone();
-            if manifest.format == 1 {
-                entry.id = migrate_id(&entry.id, &entry.origin.source)?;
-                entry.legacy_id = (relative_path != entry.id).then(|| relative_path.clone());
+        if manifest.format == 1 {
+            for entry in &mut manifest.plugins {
+                let id = migrate_id(&entry.id, &entry.origin.source)?;
+                entry.legacy_id = (entry.id != id).then(|| std::mem::replace(&mut entry.id, id));
             }
-            entry.validate()?;
-            ensure!(
-                entry.version.is_some()
-                    || (manifest.format == 3
-                        && matches!(entry.origin.kind(), SourceKind::Release { .. })),
-                "清单缺少插件版本"
-            );
-            if let Some(alias) = &entry.local_command {
-                ensure!(aliases.insert(alias.clone()), "清单中命令名 {alias} 重复");
-            }
-            ensure!(ids.insert(entry.id.clone()), "清单中插件 {} 重复", entry.id);
-            entries.push((entry, relative_path));
         }
+        manifest.validate()?;
+        let entries = manifest
+            .plugins
+            .into_iter()
+            .map(|entry| {
+                // v1 bundles used the original unscoped filename. Newer formats
+                // always use the scoped ID, even if the binary reports a legacy ID.
+                let relative = if manifest.format == 1 {
+                    entry.legacy_id.as_ref().unwrap_or(&entry.id)
+                } else {
+                    &entry.id
+                }
+                .clone();
+                (entry, relative)
+            })
+            .collect();
         Ok(Self {
             entries,
             same_target,
