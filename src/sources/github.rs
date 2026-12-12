@@ -31,7 +31,7 @@ pub fn git_url(repo: &str) -> Result<String> {
     Ok(format!("https://github.com/{}.git", repo_slug(repo)?))
 }
 
-fn is_commit_sha(value: &str) -> bool {
+pub fn is_commit_sha(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
@@ -57,18 +57,53 @@ pub async fn head(url: &str) -> Result<String> {
     Ok(sha.into())
 }
 
-pub async fn build(plugins: &Path, url: &str, build: &GitBuild) -> Result<Candidate> {
-    // Older manifests may contain an abbreviated commit or a movable ref.
-    let revision = &build.revision;
+fn is_commit_prefix(value: &str) -> bool {
+    (4..=64).contains(&value.len()) && value.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+fn matches_commit(commit: &str, requested: &str) -> bool {
+    commit
+        .get(..requested.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(requested))
+}
+
+// Old exports may contain a symbolic ref, an abbreviated commit, or no build
+// receipt. A bundle can carry those binaries, but two known SHAs must agree.
+pub fn validate_pin(origin: &Source) -> Result<()> {
+    let Some(pin) = origin.pinned_revision() else {
+        return Ok(());
+    };
+    ensure!(!pin.trim().is_empty(), "Git 来源缺少固定提交");
+    if let Some(build) = &origin.build
+        && is_commit_prefix(pin)
+        && is_commit_prefix(&build.revision)
+    {
+        ensure!(
+            matches_commit(pin, &build.revision) || matches_commit(&build.revision, pin),
+            "Git 来源的固定提交与构建记录不匹配"
+        );
+    }
+    Ok(())
+}
+
+pub async fn build(plugins: &Path, origin: &Source) -> Result<Candidate> {
+    validate_pin(origin)?;
+    let url = git_url(origin.github_repo().context("缺少 GitHub 仓库")?)?;
+    let mut build = origin
+        .build
+        .clone()
+        .context("旧记录缺少 Git 提交，请用离线包恢复，或在源机器重新安装后再导出")?;
     ensure!(
-        (4..=64).contains(&revision.len()) && revision.bytes().all(|c| c.is_ascii_hexdigit()),
+        is_commit_prefix(&build.revision),
         "旧记录缺少固定 Git 提交，请用原机器导出的离线包恢复"
     );
-    let (candidate, resolved) = build_resolved(plugins, url, build).await?;
-    ensure!(
-        resolved.starts_with(&revision.to_ascii_lowercase()),
-        "Git 提交与清单不匹配"
-    );
+    if let Some(pin) = origin.pinned_revision()
+        && is_commit_prefix(pin)
+        && pin.len() > build.revision.len()
+    {
+        build.revision = pin.to_owned();
+    }
+    let (candidate, _) = build_resolved(plugins, &url, &build).await?;
     Ok(candidate)
 }
 
@@ -106,6 +141,13 @@ async fn build_resolved(
         anyhow::bail!("需要一个插件程序；可用 --bin 指定二进制目标");
     };
     let resolved = cargo_install_revision(stage.path())?;
+    // Verify Cargo's receipt before executing the metadata command.
+    if is_commit_prefix(&build.revision) {
+        ensure!(
+            matches_commit(&resolved, &build.revision),
+            "Git 提交与请求的版本不匹配"
+        );
+    }
     Ok((Candidate::prepare(plugins, binary).await?, resolved))
 }
 
@@ -161,6 +203,28 @@ pub async fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_snapshot_allows_legacy_refs_and_compatible_abbreviations() {
+        let sha = "ab".repeat(20);
+        for (pin, revision, valid) in [
+            ("ABAB", sha.as_str(), true),
+            (sha.as_str(), "ABAB", true),
+            ("refs/heads/main", "refs/heads/main", true),
+            ("abab", "baab", false),
+            ("", sha.as_str(), false),
+        ] {
+            let origin = Source {
+                source: format!("https://github.com/test/tool.git@{pin}"),
+                build: Some(GitBuild {
+                    revision: revision.into(),
+                    ..GitBuild::default()
+                }),
+                release_tag: None,
+            };
+            assert_eq!(validate_pin(&origin).is_ok(), valid, "{pin} {revision}");
+        }
+    }
 
     #[test]
     fn git_and_release_urls_use_the_same_owner_and_repository() {

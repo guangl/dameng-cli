@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::sync::LazyLock;
 
 use anyhow::{Context, Result, ensure};
@@ -7,7 +6,7 @@ use duckdb::params;
 
 use super::model::validate_command;
 use super::records::{INFO, SOURCE_COLUMNS, installed_row};
-use super::{Catalog, Installed, PluginInfo, validate_id};
+use super::{Catalog, Installed, validate_id};
 
 pub fn is_builtin(name: &str) -> bool {
     static CLI: LazyLock<Command> = LazyLock::new(|| {
@@ -25,69 +24,16 @@ pub fn validate_local_command(name: &str) -> Result<()> {
 }
 
 // Keep the precedence in sync with PluginInfo::command_name.
-const COMMAND_NAME: &str =
+pub(super) const COMMAND_NAME: &str =
     "coalesce(local_command, declared_command, substr(id, strpos(id, '/') + 1))";
 
 impl Catalog {
-    pub fn check_local_command(&self, id: &str, name: &str) -> Result<()> {
-        validate_local_command(name)?;
-        let other: Option<String> = self.conn.query_row(
-            &format!("SELECT min(id) FROM plugins WHERE id <> ? AND {COMMAND_NAME} = ?"),
-            [id, name],
-            |r| r.get(0),
-        )?;
-        if let Some(other) = other {
-            anyhow::bail!("命令名 {name} 已被 {other} 使用");
-        }
-        Ok(())
-    }
-
-    pub fn check_restore_command(&self, incoming: &PluginInfo) -> Result<()> {
-        if let Some(alias) = &incoming.local_command {
-            return self.check_local_command(&incoming.id, alias);
-        }
-        let name = incoming.command_name();
-        let owner: Option<String> = self.conn.query_row(
-            "SELECT min(id) FROM plugins WHERE id <> ? AND local_command = ?",
-            [&incoming.id, name],
-            |r| r.get(0),
-        )?;
-        if let Some(owner) = owner {
-            anyhow::bail!(
-                "命令名 {name} 已被 {owner} 用作本地命令，无法恢复 {}",
-                incoming.id
-            );
-        }
-        Ok(())
-    }
-
-    pub fn rename_command(
-        &self,
-        data: &Path,
-        selector: &str,
-        name: Option<&str>,
-    ) -> Result<String> {
-        let mut plugin = self.select_installed(selector)?;
-        let id = &plugin.info.id;
-        let _lock = crate::plugins::hooks::lock(data, id)?;
-        if let Some(name) = name {
-            self.check_local_command(id, name)?;
-        }
-        self.conn.execute(
+    pub fn set_alias(&self, id: &str, name: Option<&str>) -> Result<()> {
+        let changed = self.conn.execute(
             "UPDATE plugins SET local_command=? WHERE id=?",
             params![name, id],
         )?;
-        plugin.info.local_command = name.map(str::to_owned);
-        Ok(plugin.info.command_name().to_owned())
-    }
-
-    pub fn rename_if_current(&self, old: &Installed, alias: &str) -> Result<()> {
-        let changed = self.conn.execute(
-            "UPDATE plugins SET local_command=? WHERE id=? AND executable=?
-             AND local_command IS NOT DISTINCT FROM ?",
-            params![alias, old.info.id, old.executable, old.info.local_command],
-        )?;
-        ensure!(changed == 1, "{} 已被其他进程修改，请重试", old.info.id);
+        ensure!(changed == 1, "{id} 已被其他进程修改，请重试");
         Ok(())
     }
 

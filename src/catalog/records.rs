@@ -56,7 +56,7 @@ pub(super) fn installed_row(r: &Row<'_>) -> duckdb::Result<Installed> {
 }
 
 impl Installed {
-    pub fn write(&self, conn: &Connection) -> Result<()> {
+    pub(super) fn write(&self, conn: &Connection) -> Result<()> {
         self.validate()?;
         let info = &self.info;
         let build = self.origin.build.as_ref();
@@ -135,6 +135,21 @@ impl Catalog {
         Ok(obsolete)
     }
 
+    pub fn previous(&self, id: &str) -> Result<Option<Installed>> {
+        read_install(&self.conn, "previous_plugins", id)
+    }
+
+    pub fn restore_previous(&mut self, previous: &Installed) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        previous.write(&tx)?;
+        tx.execute(
+            "DELETE FROM previous_plugins WHERE id=?",
+            [&previous.info.id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn uninstall(&mut self, id: &str) -> Result<Option<String>> {
         let tx = self.conn.transaction()?;
         let previous = take_previous(&tx, id)?;
@@ -172,7 +187,7 @@ fn read_install(conn: &Connection, table: &str, id: &str) -> Result<Option<Insta
     Ok(plugin)
 }
 
-pub fn take_previous(conn: &Connection, id: &str) -> Result<Option<Installed>> {
+fn take_previous(conn: &Connection, id: &str) -> Result<Option<Installed>> {
     let previous = read_install(conn, "previous_plugins", id)?;
     conn.execute("DELETE FROM previous_plugins WHERE id=?", [id])?;
     Ok(previous)

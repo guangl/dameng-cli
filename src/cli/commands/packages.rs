@@ -31,7 +31,7 @@ pub(super) async fn install(config: &Config, args: InstallArgs, home: Option<&Pa
         from_file_or_id(&config.plugins, &input, args.tag.as_deref()).await?
     };
     candidate.info.local_command = args.local_command;
-    let info = candidate
+    let id = candidate
         .publish(
             config,
             origin,
@@ -40,8 +40,7 @@ pub(super) async fn install(config: &Config, args: InstallArgs, home: Option<&Pa
             },
         )
         .await?;
-    outln!("已安装 {}", info.id)?;
-    discovery::print_example(config, &info, home)
+    discovery::print_installed(config, &[id], home, "已安装")
 }
 
 async fn from_file_or_id(

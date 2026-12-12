@@ -37,14 +37,19 @@ fn curl(url: &str, accept: &str) -> Command {
     cmd
 }
 
+pub fn validate_tag(tag: &str) -> Result<()> {
+    ensure!(
+        !tag.trim().is_empty() && !matches!(tag, "." | "..") && !tag.chars().any(char::is_control),
+        "无效的 Release 标签"
+    );
+    Ok(())
+}
+
 pub async fn lookup(repo: &str, tag: Option<&str>) -> Result<Release> {
     let endpoint = match tag {
         None => "latest".into(),
         Some(tag) => {
-            ensure!(
-                !tag.is_empty() && !matches!(tag, "." | ".."),
-                "无效的 Release 标签"
-            );
+            validate_tag(tag)?;
             let mut encoded = String::new();
             for b in tag.bytes() {
                 if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
@@ -74,8 +79,9 @@ pub async fn lookup(repo: &str, tag: Option<&str>) -> Result<Release> {
     }
     let release: Release =
         serde_json::from_slice(&out.stdout).context("无效的 GitHub Release 响应")?;
+    validate_tag(&release.tag_name)?;
     ensure!(
-        !release.tag_name.is_empty() && tag.is_none_or(|t| t == release.tag_name),
+        tag.is_none_or(|t| t == release.tag_name),
         "Release 标签不匹配"
     );
     Ok(release)

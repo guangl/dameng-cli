@@ -1,3 +1,4 @@
+mod changes;
 mod indices;
 mod model;
 mod records;
@@ -10,11 +11,11 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use duckdb::{AccessMode, Connection};
 
+pub use changes::Change;
 pub use indices::{IndexObservation, merge_indices};
 pub use model::{
     GitBuild, Installed, PluginInfo, Source, SourceIndex, SourceKind, migrate_id, validate_id,
 };
-pub use records::take_previous;
 pub use selectors::{is_builtin, validate_local_command};
 
 pub const DATABASE: &str = "plugins.duckdb";
@@ -22,11 +23,20 @@ const LOCK_FILE: &str = "catalog.lock";
 
 pub struct Catalog {
     // Drop the database handle before releasing the cross-process lock.
-    pub conn: Connection,
+    conn: Connection,
     _lock: File,
 }
 
 impl Catalog {
+    // Keep the transaction boundary inside the catalog. Any error drops the
+    // transaction before the writer releases the process lock.
+    pub fn transaction(&self, work: impl FnOnce(&Self) -> Result<()>) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        work(self)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub async fn lookup(data: &Path, id: &str) -> Result<Option<Installed>> {
         let data = data.to_owned();
         let id = id.to_owned();

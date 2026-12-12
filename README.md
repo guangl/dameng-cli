@@ -72,7 +72,7 @@ dm upgrade log-levels
 dm remove log-levels
 ```
 
-插件 ID 统一为 `@作者名/插件名`，由插件的 TOML 或 JSON 元数据声明。`show`、`upgrade`、`rollback`、`rename` 和 `remove` 都接受本机执行名，重名时可用完整 ID 选择插件。执行时用插件声明的命令，例如 `dm log-levels sample.log`。可选元数据字段 `command` 指定命令名，省略时取 ID 中斜杠后的部分。`dm list` 会列出命令名。多个插件使用同一个执行名时，每次调用都会列出冲突的完整 ID 并退出。例如两个插件都叫 `scan`，可以运行 `dm rename @bob/scanner scan-b`，再分别用 `dm scan` 和 `dm scan-b` 执行。安装时也可直接指定 `dm install @bob/scanner --as scan-b`。`--github` 和 `--release` 的参数仍是 GitHub 仓库地址。
+插件 ID 统一为 `@作者名/插件名`，由插件的 TOML 或 JSON 元数据声明。`show`、`upgrade`、`rollback`、`rename` 和 `remove` 都接受本机执行名，重名时可用完整 ID 选择插件。执行时用插件声明的命令，例如 `dm log-levels sample.log`。可选元数据字段 `command` 指定命令名，省略时取 ID 中斜杠后的部分。`dm list` 会列出命令名。多个插件使用同一个执行名时，每次调用都会列出冲突的完整 ID 并退出。例如两个插件都叫 `scan`，可以运行 `dm rename @bob/scanner scan-b`，再分别用 `dm scan` 和 `dm scan-b` 执行。安装时也可直接指定 `dm install @bob/scanner --as scan-b`。手动设置的别名受保护，其他插件不能占用该别名。`--github` 和 `--release` 的参数仍是 GitHub 仓库地址。
 
 旧安装记录和 v1 清单会自动补全 ID。GitHub 来源采用小写仓库所有者，本地来源采用 `@local`，插件名保留原 ID（包括已有的 `dm-`）。运行 `dm list` 可查看迁移结果。已有插件的钩子继续使用原数据目录。管理器兼容 v1 至 v3 清单。导出时保留本地执行名，离线包中每个插件的相对路径为 `plugins/@作者名/插件名`。
 
@@ -126,7 +126,7 @@ dm upgrade log-levels      # 仅升级指定插件
 
 ### 回退一个插件
 
-`dm rollback @alice/tool` 可在离线环境中恢复上一次 `upgrade`、覆盖安装或替换恢复之前的程序、版本和安装来源。当前本地执行名会保留，下次检查更新时重新读取该来源。管理器只为每个插件保留一次回退机会，重复安装完全相同的来源与程序会保留原有的回退机会。卸载插件会同时清理回退副本。
+`dm rollback @alice/tool` 可在离线环境中恢复上一次 `upgrade`、覆盖安装或替换恢复之前的程序、版本和安装来源。当前本地执行名会保留，下次检查更新时重新读取该来源。管理器只为每个插件保留一次回退机会，重复安装完全相同的来源与程序会保留原有的回退机会。上一版程序缺失、没有执行权限或会占用其他插件的别名时，回退会中止，当前版本和回退记录都会保留。卸载插件会同时清理回退副本。
 
 回退直接切换可执行文件，跳过生命周期钩子。插件配置、数据库和业务数据保持回退时的内容。如果新版曾迁移数据，请先按该插件的说明确认旧版兼容性或恢复备份。导出的清单与离线包仅包含当前版本。
 

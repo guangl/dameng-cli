@@ -1,3 +1,4 @@
+#[cfg(unix)]
 use std::fs;
 use std::path::Path;
 
@@ -5,6 +6,7 @@ use anyhow::{Context, Result, ensure};
 use tempfile::TempPath;
 use tokio::process::Command;
 
+use super::program::{require_program, temporary_program};
 use crate::catalog::PluginInfo;
 use crate::runtime::checksum;
 
@@ -32,12 +34,6 @@ async fn read_info(path: &Path) -> Result<PluginInfo> {
     Ok(info)
 }
 
-pub fn require_program(path: &Path, message: std::fmt::Arguments<'_>) -> Result<()> {
-    let metadata = fs::metadata(path).with_context(|| message.to_string())?;
-    ensure!(metadata.is_file(), "{message}");
-    Ok(())
-}
-
 // A downloaded binary may lack execute permission or live on a noexec mount.
 // Probe those through the same private executable copy used during installation.
 pub async fn source_info(plugins: &Path, path: &Path) -> Result<PluginInfo> {
@@ -52,14 +48,6 @@ pub async fn source_info(plugins: &Path, path: &Path) -> Result<PluginInfo> {
         }
         result => result,
     }
-}
-
-pub(super) fn temporary_program(plugins: &Path) -> Result<TempPath> {
-    Ok(tempfile::Builder::new()
-        .prefix("plugin-")
-        .suffix(std::env::consts::EXE_SUFFIX)
-        .tempfile_in(plugins)?
-        .into_temp_path())
 }
 
 pub struct Candidate {
