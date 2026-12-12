@@ -328,3 +328,39 @@ fn explicit_commands_survive_conflicting_defaults_and_rollback() {
     call(&["rename", "safe", "--reset"], true);
     assert!(call(&["report", "--dameng-plugin-info"], true).contains("@test/tool"));
 }
+
+#[test]
+fn powershell_completion_distinguishes_management_from_execution() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let home = dir.join("plugin home");
+    let complete = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_dm"))
+            .env("DM_COMPLETE", "powershell")
+            .env("DAMENG_CLI_HOME", dir.join("unused"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert!(complete(&[]).contains("Register-ArgumentCompleter"));
+    assert!(complete(&["--", "dm", "ins"]).contains("install"));
+    for author in ["alice", "bob", "carol"] {
+        script(
+            &dir.join("candidate"),
+            &plugin(&format!("@{author}/scan"), "1"),
+        );
+        run(&home, dir, dir, &["install", "candidate"], true);
+    }
+    let option = format!("--home={}", home.display());
+    let manage = complete(&["--", "dm", &option, "remove", "@"]);
+    let overview = run(&home, dir, dir, &[], true);
+    for author in ["alice", "bob", "carol"] {
+        let id = format!("@{author}/scan");
+        assert!(manage.contains(&id), "{manage}");
+        assert!(overview.contains(&id) && overview.contains("重名"));
+    }
+    assert!(!complete(&["--", "dm", &option, "run", "sc"]).contains("scan"));
+    assert!(!dir.join("unused").exists());
+}

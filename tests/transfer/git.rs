@@ -80,3 +80,46 @@ printf '[v1]\n"git 1 (git+https://github.com/test/git.git#bbbbbbbbbbbbbbbbbbbbbb
     );
     assert!(!dir.join("probed").exists());
 }
+
+#[test]
+fn git_bundle_validates_pins_and_compares_hashes_by_value() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let dst = dir.join("dst");
+    let src = dir.join("src");
+    script(&dir.join("tool"), &plugin("@test/tool", "1"));
+    run(&src, dir, dir, &["install", "tool"], true);
+    run(&src, dir, dir, &["export", "--bundle", "kit"], true);
+    let path = dir.join("kit/manifest.toml");
+    let base = fs::read_to_string(&path).unwrap();
+    let restore = |pin: &str, revision: Option<&str>, ok| {
+        let mut manifest: toml::Table = toml::from_str(&base).unwrap();
+        let entry = manifest["plugins"][0].as_table_mut().unwrap();
+        entry.insert(
+            "source".into(),
+            format!("https://github.com/Test/Tool.git@{pin}").into(),
+        );
+        if let Some(rev) = revision {
+            entry.insert(
+                "build".into(),
+                toml::Value::try_from(serde_json::json!({"revision":rev})).unwrap(),
+            );
+        }
+        fs::write(&path, toml::to_string(&manifest).unwrap()).unwrap();
+        run(&dst, dir, dir, &["install", "--offline", "kit"], ok)
+    };
+    for rev in [None, Some("")] {
+        assert!(restore("", rev, false).contains("固定提交不能为空"));
+    }
+    assert!(restore("refs/tags/V1", Some("refs/tags/v1"), false).contains("不一致"));
+    let sha = "ab".repeat(20);
+    let upper = sha.to_ascii_uppercase();
+    restore(&sha, Some(&sha), true);
+    assert!(restore(&upper, Some(&upper), true).contains("已安装"));
+    assert!(restore(&sha, Some(&upper), true).contains("已安装"));
+    let info = run(&dst, dir, dir, &["show", "tool"], true);
+    assert!(info.contains(&format!("Test/Tool.git@{sha}")));
+    run(&dst, dir, dir, &["remove", "tool"], true);
+    restore("refs/tags/V1", None, true);
+    assert!(run(&dst, dir, dir, &["upgrade", "-n", "tool"], true).contains("refs/tags/V1"));
+}

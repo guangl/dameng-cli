@@ -205,6 +205,24 @@ impl Source {
         })
     }
 
+    // Keep repository paths and legacy ref names case-sensitive.
+    pub fn normalize_git_hashes(&mut self) {
+        fn normalize(value: &mut str) {
+            if (4..=64).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_hexdigit()) {
+                value.make_ascii_lowercase();
+            }
+        }
+        if self.github_repo().is_none() || self.release_tag.is_some() {
+            return;
+        }
+        if let Some(at) = self.source.find('@') {
+            normalize(&mut self.source[at + 1..]);
+        }
+        if let Some(build) = &mut self.build {
+            normalize(&mut build.revision);
+        }
+    }
+
     pub fn pinned_revision(&self) -> Option<&str> {
         let repo = self.source.strip_prefix(GITHUB_PREFIX)?;
         repo.split_once('@').map(|(_, revision)| revision)

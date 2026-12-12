@@ -16,6 +16,23 @@ env:
   PROBE_ARG: --version
 
 jobs:
+  coverage:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install coverage tools
+        run: |
+          rustup toolchain install stable --profile minimal --component llvm-tools-preview
+          rustup override set stable
+          cargo install cargo-llvm-cov --version 0.8.7 --locked
+          brew install duckdb
+      - name: Require at least 95% Rust line coverage
+        run: |
+          export DUCKDB_LIB_DIR="$(brew --prefix duckdb)/lib"
+          cargo llvm-cov --locked --no-default-features --summary-only --fail-under-lines 95
+
   check:
     outputs:
       release_tag: ${{ steps.asset.outputs.tag }}
@@ -100,7 +117,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: check
+    needs: [check, coverage]
     if: needs.check.outputs.release_tag != ''
     runs-on: ubuntu-24.04
     permissions:

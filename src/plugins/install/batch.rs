@@ -70,18 +70,19 @@ impl InstallBatch {
     }
 
     pub async fn commit(self, config: &Config) -> Result<()> {
-        let changed = self
+        if self.installs.is_empty() && self.renames().next().is_none() {
+            return self.validate(&Catalog::read(&config.data)?, config);
+        }
+        // Hooks must not remove or rename plugins retained by this restore.
+        let affected = self
             .installs
             .iter()
             .map(|i| &i.installed.info.id)
-            .chain(self.renames().map(|(old, _)| &old.info.id));
-        let locks = changed
+            .chain(self.retained.iter().map(|(old, _)| &old.info.id));
+        let _locks = affected
             .map(|id| hooks::lock(&config.data, id))
             .collect::<Result<Vec<_>>>()?;
         // Fail before running any hook. Never hold a catalog lock while running plugin code.
-        if locks.is_empty() {
-            return self.validate(&Catalog::read(&config.data)?, config);
-        }
         if self.installs.iter().any(StagedInstall::has_pre_hook) {
             self.validate(&Catalog::read(&config.data)?, config)?;
             for item in &self.installs {
