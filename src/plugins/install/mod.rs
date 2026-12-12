@@ -24,13 +24,15 @@ fn executable_name(path: &Path) -> Result<String> {
 }
 
 pub fn rollback(config: &Config, selector: &str) -> Result<()> {
-    let mut db = Catalog::open(&config.data)?;
+    let db = Catalog::open(&config.data)?;
     let current = db.select_installed(selector)?;
     let id = &current.info.id;
     let _lock = hooks::lock(&config.data, id)?;
-    let tx = db.conn.transaction()?;
+    let tx = db.conn.unchecked_transaction()?;
     let mut previous = crate::catalog::take_previous(&tx, id)?
         .with_context(|| format!("{id} 没有可回退的上一版程序"))?;
+    previous.info.local_command = current.info.local_command;
+    db.check_command(&previous.info)?;
     let path = config.plugins.join(&previous.executable);
     require_program(
         &path,
@@ -41,7 +43,6 @@ pub fn rollback(config: &Config, selector: &str) -> Result<()> {
     let restored = temporary_program(&config.plugins)?;
     fs::copy(&path, &restored)?;
     previous.executable = executable_name(&restored)?;
-    previous.info.local_command = current.info.local_command;
     previous.index = None;
     previous.write(&tx)?;
     let restored = restored.keep()?;

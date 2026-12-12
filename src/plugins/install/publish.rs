@@ -40,12 +40,6 @@ impl Publish {
     }
 }
 
-enum CommandCheck {
-    Restore,
-    ExplicitAlias,
-    None,
-}
-
 impl Candidate {
     pub async fn publish(
         self,
@@ -81,20 +75,16 @@ impl Candidate {
         let old = Catalog::lookup(&config.data, id).await?;
         mode.check_current(id, old.as_ref())?;
 
-        let command_check = match (&mode, &self.info.local_command) {
-            (Publish::Restore(..), _) => CommandCheck::Restore,
-            (_, Some(alias)) => {
-                Catalog::read(&config.data)?.check_local_command(id, alias)?;
-                CommandCheck::ExplicitAlias
-            }
-            (_, None) => CommandCheck::None,
-        };
         if self.info.local_command.is_none()
             && let Some(previous) = &old
         {
             self.info
                 .local_command
                 .clone_from(&previous.info.local_command);
+        }
+        // Restore may swap command names in one batch and validates its final plan separately.
+        if !matches!(mode, Publish::Restore(..)) {
+            Catalog::read(&config.data)?.check_command(&self.info)?;
         }
         let save_current = if let Some(old) = &old {
             let active = config.plugins.join(&old.executable);
@@ -118,7 +108,6 @@ impl Candidate {
             path: self.path,
             installed,
             old,
-            command_check,
             save_current,
             obsolete: None,
             keep_index,
@@ -131,7 +120,6 @@ pub struct StagedInstall {
     path: TempPath,
     installed: Installed,
     old: Option<Installed>,
-    command_check: CommandCheck,
     save_current: bool,
     obsolete: Option<String>,
     keep_index: bool,
@@ -171,12 +159,7 @@ fn write_batch(
         db.check_local_command(&old.info.id, alias)?;
     }
     for item in &installs {
-        let info = &item.installed.info;
-        match item.command_check {
-            CommandCheck::Restore => db.check_restore_command(info)?,
-            CommandCheck::ExplicitAlias => db.check_local_command(&info.id, info.command_name())?,
-            CommandCheck::None => {}
-        }
+        db.check_command(&item.installed.info)?;
     }
     tx.commit()?;
     for item in &mut installs {

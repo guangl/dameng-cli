@@ -1556,7 +1556,7 @@ fn offline_restore_rechecks_a_skipped_plugin_replaced_during_preparation() {
 }
 
 #[test]
-fn restore_rechecks_explicit_alias_ownership_after_preinstall_hook() {
+fn install_and_restore_recheck_explicit_alias_ownership_after_preinstall_hook() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let source = dir.join("original");
@@ -1577,13 +1577,16 @@ fi"#,
     call(&source, &["export", "--bundle", "kit"], true);
     call(&dest, &["install", "other"], true);
     fs::write(dir.join("enable-hook"), "").unwrap();
-    let error = call(&dest, &["install", "--offline", "kit"], false);
-    assert!(
-        error.contains("@local/other") && error.contains("@test/scan"),
-        "{error}"
-    );
-    assert!(call(&dest, &["scan", "--dameng-plugin-info"], true).contains("@local/other"));
-    assert!(call(&dest, &["show", "@test/scan"], false).contains("找不到已安装的插件"));
+    for args in [&["install", "scan"][..], &["install", "--offline", "kit"]] {
+        let error = call(&dest, args, false);
+        assert!(
+            error.contains("@local/other") && error.contains("@test/scan"),
+            "{error}"
+        );
+        assert!(call(&dest, &["scan", "--dameng-plugin-info"], true).contains("@local/other"));
+        assert!(call(&dest, &["show", "@test/scan"], false).contains("找不到已安装的插件"));
+        call(&dest, &["rename", "@local/other", "--reset"], true);
+    }
 }
 
 #[test]
@@ -1655,4 +1658,74 @@ fn preview_lists_updates_and_errors_but_groups_unaffected_plugins() {
             .contains("@test/missing")
     );
     assert!(run(dir, dir, dir, &["upgrade", "-n", "current"], true).contains("已是最新版本 2"));
+}
+
+#[test]
+fn explicit_aliases_survive_install_reset_upgrade_and_rollback_conflicts() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let call = |args: &[&str], ok| run(dir, dir, dir, args, ok);
+    script(&dir.join("owner"), &plugin("@test/owner", "1"));
+    let tool = dir.join("candidate");
+    script(&tool, &plugin("@test/tool", "1"));
+    call(&["install", "owner", "--as", "tool"], true);
+    let err = call(&["install", "candidate"], false);
+    assert!(
+        err.contains("@test/owner") && err.contains("@test/tool"),
+        "{err}"
+    );
+    call(&["install", "candidate", "--as", "other"], true);
+    call(&["rename", "other", "--reset"], false);
+    assert!(call(&["other", "--dameng-plugin-info"], true).contains("@test/tool"));
+    call(&["export", "--bundle", "kit"], true);
+    run(
+        &dir.join("dest"),
+        dir,
+        dir,
+        &["install", "--offline", "kit"],
+        true,
+    );
+
+    call(&["rename", "@test/owner", "--reset"], true);
+    call(&["rename", "other", "--reset"], true);
+    script(
+        &tool,
+        &(plugin("@test/tool", "2") + "echo 'command = \"scan\"'\n"),
+    );
+    call(&["rename", "owner", "scan"], true);
+    call(&["upgrade", "@test/tool"], false);
+    call(&["install", "candidate", "--replace"], false);
+    assert!(call(&["tool", "--dameng-plugin-info"], true).contains("version = \"1\""));
+    call(&["rename", "@test/owner", "--reset"], true);
+    call(&["upgrade", "@test/tool"], true);
+    call(&["rename", "owner", "tool"], true);
+    call(&["rollback", "@test/tool"], false);
+    assert!(call(&["scan", "--dameng-plugin-info"], true).contains("version = \"2\""));
+    call(&["rename", "@test/owner", "--reset"], true);
+    call(&["rollback", "@test/tool"], true);
+    assert!(call(&["tool", "--dameng-plugin-info"], true).contains("version = \"1\""));
+}
+
+#[test]
+fn legacy_alias_collision_blocks_export_until_renamed() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let call = |args: &[&str], ok| run(dir, dir, dir, args, ok);
+    for file in ["owner", "tool"] {
+        script(&dir.join(file), &plugin(&format!("@test/{file}"), "1"));
+        call(&["install", file], true);
+    }
+    duckdb::Connection::open(dir.join("plugins.duckdb"))
+        .unwrap()
+        .execute_batch("UPDATE plugins SET local_command='tool' WHERE id='@test/owner'")
+        .unwrap();
+    for args in [
+        &["export", "plugins.toml"][..],
+        &["export", "--bundle", "kit"],
+    ] {
+        assert!(call(args, false).contains("dm rename"));
+        assert!(!dir.join(args.last().unwrap()).exists());
+    }
+    call(&["rename", "@test/owner", "fixed"], true);
+    call(&["export", "--bundle", "kit"], true);
 }

@@ -33,7 +33,7 @@ impl Entry {
         self.version.as_deref().is_none_or(|v| v == version)
     }
 
-    fn validate(&self) -> Result<()> {
+    pub(super) fn validate(&self) -> Result<()> {
         validate_id(&self.id)?;
         if let Some(name) = &self.local_command {
             validate_local_command(name)?;
@@ -52,6 +52,19 @@ impl Entry {
         match origin.kind() {
             SourceKind::GitHub { url } => {
                 github::git_url(url)?;
+                if let Some(pin) = origin.pinned_revision()
+                    && let Some(build) = &origin.build
+                {
+                    // Legacy offline bundles can contain matching, case-sensitive ref names.
+                    ensure!(
+                        !pin.is_empty()
+                            && (pin == build.revision
+                                || (pin.bytes().all(|b| b.is_ascii_hexdigit())
+                                    && pin.eq_ignore_ascii_case(&build.revision))),
+                        "{} 的 Git 固定提交与构建记录不一致，请核对 source 和 build.revision",
+                        self.id
+                    );
+                }
             }
             SourceKind::Release { repo, .. } => {
                 github::git_url(repo)?;

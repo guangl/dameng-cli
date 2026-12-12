@@ -42,7 +42,7 @@ impl Catalog {
         Ok(())
     }
 
-    pub fn check_restore_command(&self, incoming: &PluginInfo) -> Result<()> {
+    pub fn check_command(&self, incoming: &PluginInfo) -> Result<()> {
         if let Some(alias) = &incoming.local_command {
             return self.check_local_command(&incoming.id, alias);
         }
@@ -54,7 +54,7 @@ impl Catalog {
         )?;
         if let Some(owner) = owner {
             anyhow::bail!(
-                "命令名 {name} 已被 {owner} 用作本地命令，无法恢复 {}",
+                "命令名 {name} 已被 {owner} 用作本地命令，{} 无法使用该命令名",
                 incoming.id
             );
         }
@@ -70,14 +70,12 @@ impl Catalog {
         let mut plugin = self.select_installed(selector)?;
         let id = &plugin.info.id;
         let _lock = crate::plugins::hooks::lock(data, id)?;
-        if let Some(name) = name {
-            self.check_local_command(id, name)?;
-        }
+        plugin.info.local_command = name.map(str::to_owned);
+        self.check_command(&plugin.info)?;
         self.conn.execute(
             "UPDATE plugins SET local_command=? WHERE id=?",
             params![name, id],
         )?;
-        plugin.info.local_command = name.map(str::to_owned);
         Ok(plugin.info.command_name().to_owned())
     }
 

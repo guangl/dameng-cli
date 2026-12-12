@@ -30,6 +30,24 @@ fn stage_bundle(destination: &Path) -> Result<TempDir> {
     Ok(stage)
 }
 
+// Older catalogs may have allowed a default command to shadow an explicit alias.
+fn check_export_names<'a>(plugins: impl Iterator<Item = &'a Installed>) -> Result<()> {
+    let mut owners = BTreeMap::new();
+    for plugin in plugins {
+        let info = &plugin.info;
+        let name = info.command_name();
+        if let Some(other) = owners.insert(name, info) {
+            ensure!(
+                other.local_command.is_none() && info.local_command.is_none(),
+                "命令名 {name} 同时分配给 {} 和 {}，请先用 dm rename 调整命名再导出",
+                other.id,
+                info.id
+            );
+        }
+    }
+    Ok(())
+}
+
 pub fn export(config: &Config, destination: &Path, bundle: bool) -> Result<()> {
     check_destination(destination)?;
     let staging = if bundle {
@@ -42,7 +60,9 @@ pub fn export(config: &Config, destination: &Path, bundle: bool) -> Result<()> {
     {
         // Hold a shared catalog lock until all referenced executables have been read.
         let db = Catalog::read(&config.data)?;
-        for item in db.all_installed()? {
+        let installed = db.all_installed()?;
+        check_export_names(installed.iter())?;
+        for item in installed {
             let installed = config.plugins.join(item.executable);
             let hash = if let Some(stage) = &staging {
                 let dest = stage.path().join("plugins").join(&item.info.id);
@@ -52,14 +72,16 @@ pub fn export(config: &Config, destination: &Path, bundle: bool) -> Result<()> {
             } else {
                 sha256(&installed)?
             };
-            entries.push(Entry {
+            let entry = Entry {
                 id: item.info.id,
                 legacy_id: item.legacy_id,
                 version: Some(item.info.version),
                 local_command: item.info.local_command,
                 sha256: hash,
                 origin: item.origin,
-            });
+            };
+            entry.validate()?;
+            entries.push(entry);
         }
     }
     let manifest = Manifest::new(TARGET, entries);
@@ -120,6 +142,7 @@ fn release_plugins(
             selected.insert(plugin.info.id.clone(), Some(plugin));
         }
     }
+    check_export_names(selected.values().flatten())?;
     Ok(selected)
 }
 

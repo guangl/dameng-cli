@@ -202,6 +202,26 @@ fn github_upgrades_tracking_install_and_respects_pins() {
     let restored = dir.join("restored-home");
     let manifest = fs::read_to_string(dir.join("pinned.toml")).unwrap();
     assert!(manifest.contains(rev.trim()) && manifest.contains("package = \"log-levels\""));
+    let pin = format!("@{}", rev.trim());
+    let wrong = format!("@{}", "a".repeat(40));
+    let inconsistent = manifest.replace(&pin, &wrong);
+    assert_ne!(manifest, inconsistent);
+    fs::write(dir.join("wrong.toml"), &inconsistent).unwrap();
+    call(dir, &["export", "--bundle", "kit"], true);
+    fs::write(dir.join("kit/manifest.toml"), &inconsistent).unwrap();
+    for args in [
+        &["restore", "wrong.toml"][..],
+        &["install", "--offline", "kit"],
+    ] {
+        let error = call(dir, args, false);
+        assert!(error.contains("build.revision"), "{error}");
+    }
+    // A hexadecimal pin can differ in case from Cargo's lowercase receipt.
+    fs::write(
+        dir.join("pinned.toml"),
+        manifest.replace(&pin, &pin.to_ascii_uppercase()),
+    )
+    .unwrap();
     checked(
         github()
             .env("DAMENG_CLI_HOME", &restored)
