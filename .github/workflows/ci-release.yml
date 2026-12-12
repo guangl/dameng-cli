@@ -22,10 +22,16 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Install coverage tools
+      - name: Select stable Rust for coverage
         run: |
           rustup toolchain install stable --profile minimal --component llvm-tools-preview
           rustup override set stable
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: llvm-cov-0.8.7
+      - name: Install coverage tools
+        run: |
           cargo install cargo-llvm-cov --version 0.8.7 --locked
           brew install duckdb
       - name: Require at least 95% Rust line coverage
@@ -64,6 +70,19 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy &&
             rustup override set stable
+      # rust-cache resolves target paths relative to the workspace.
+      - name: Locate the short Windows target directory
+        if: runner.os == 'Windows'
+        id: windows-target
+        shell: pwsh
+        run: |
+          $relative = [IO.Path]::GetRelativePath($env:GITHUB_WORKSPACE, $env:CARGO_TARGET_DIR)
+          "path=$relative" >> $env:GITHUB_OUTPUT
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+          workspaces: . -> ${{ steps.windows-target.outputs.path || 'target' }}
       - name: Test the shell installer
         if: runner.os != 'Windows'
         run: sh tests/install-manager.sh
