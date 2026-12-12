@@ -41,13 +41,15 @@ pub(super) fn installed_row(r: &Row<'_>) -> duckdb::Result<Installed> {
         }),
         None => None,
     };
+    let mut origin = Source {
+        source: r.get(7)?,
+        build,
+        release_tag: r.get(14)?,
+    };
+    origin.normalize_git_hashes();
     Ok(Installed {
         info: info_row(r)?,
-        origin: Source {
-            source: r.get(7)?,
-            build,
-            release_tag: r.get(14)?,
-        },
+        origin,
         executable: r.get(8)?,
         legacy_id: r.get(15)?,
         legacy_data_dir: r.get(16)?,

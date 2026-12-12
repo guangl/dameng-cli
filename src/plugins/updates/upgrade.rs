@@ -39,6 +39,10 @@ pub(super) async fn process_plugin(
     refreshed: Option<Result<SourceIndex>>,
 ) -> Result<Outcome> {
     if let Some(rev) = plugin.origin.pinned_revision() {
+        ensure!(
+            !rev.trim().is_empty(),
+            "Git 固定提交不能为空，请重新安装插件"
+        );
         return Ok(Outcome::Pinned(format!("固定提交 {rev}")));
     }
     let refreshed = refreshed.transpose()?;
@@ -93,7 +97,7 @@ async fn upgrade_git(
         .origin
         .build
         .as_ref()
-        .is_some_and(|b| b.revision == latest)
+        .is_some_and(|b| b.revision.eq_ignore_ascii_case(latest))
     {
         return Ok(Outcome::Current("已是最新提交".into()));
     }

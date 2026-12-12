@@ -350,3 +350,73 @@ fi"#,
     assert_eq!(call(&["show", "tool", "--path"], true), original);
     assert_eq!(fs::read_dir(dir.join("bin")).unwrap().count(), 1);
 }
+
+#[test]
+fn explicit_aliases_survive_install_reset_upgrade_and_rollback_conflicts() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let call = |args: &[&str], ok| run(dir, dir, dir, args, ok);
+    script(&dir.join("owner"), &plugin("@test/owner", "1"));
+    let tool = dir.join("candidate");
+    script(&tool, &plugin("@test/tool", "1"));
+    call(&["install", "owner", "--as", "tool"], true);
+    let err = call(&["install", "candidate"], false);
+    assert!(
+        err.contains("@test/owner") && err.contains("@test/tool"),
+        "{err}"
+    );
+    call(&["install", "candidate", "--as", "other"], true);
+    call(&["rename", "other", "--reset"], false);
+    assert!(call(&["other", "--dameng-plugin-info"], true).contains("@test/tool"));
+    call(&["export", "--bundle", "kit"], true);
+    run(
+        &dir.join("dest"),
+        dir,
+        dir,
+        &["install", "--offline", "kit"],
+        true,
+    );
+
+    call(&["rename", "@test/owner", "--reset"], true);
+    call(&["rename", "other", "--reset"], true);
+    script(
+        &tool,
+        &(plugin("@test/tool", "2") + "echo 'command = \"scan\"'\n"),
+    );
+    call(&["rename", "owner", "scan"], true);
+    call(&["upgrade", "@test/tool"], false);
+    call(&["install", "candidate", "--replace"], false);
+    assert!(call(&["tool", "--dameng-plugin-info"], true).contains("version = \"1\""));
+    call(&["rename", "@test/owner", "--reset"], true);
+    call(&["upgrade", "@test/tool"], true);
+    call(&["rename", "owner", "tool"], true);
+    call(&["rollback", "@test/tool"], false);
+    assert!(call(&["scan", "--dameng-plugin-info"], true).contains("version = \"2\""));
+    call(&["rename", "@test/owner", "--reset"], true);
+    call(&["rollback", "@test/tool"], true);
+    assert!(call(&["tool", "--dameng-plugin-info"], true).contains("version = \"1\""));
+}
+
+#[test]
+fn legacy_alias_collision_blocks_export_until_renamed() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let call = |args: &[&str], ok| run(dir, dir, dir, args, ok);
+    for file in ["owner", "tool"] {
+        script(&dir.join(file), &plugin(&format!("@test/{file}"), "1"));
+        call(&["install", file], true);
+    }
+    duckdb::Connection::open(dir.join("plugins.duckdb"))
+        .unwrap()
+        .execute_batch("UPDATE plugins SET local_command='tool' WHERE id='@test/owner'")
+        .unwrap();
+    for args in [
+        &["export", "plugins.toml"][..],
+        &["export", "--bundle", "kit"],
+    ] {
+        assert!(call(args, false).contains("dm rename"));
+        assert!(!dir.join(args.last().unwrap()).exists());
+    }
+    call(&["rename", "@test/owner", "fixed"], true);
+    call(&["export", "--bundle", "kit"], true);
+}

@@ -73,15 +73,19 @@ pub fn validate_pin(origin: &Source) -> Result<()> {
     let Some(pin) = origin.pinned_revision() else {
         return Ok(());
     };
-    ensure!(!pin.trim().is_empty(), "Git 来源缺少固定提交");
-    if let Some(build) = &origin.build
-        && is_commit_prefix(pin)
-        && is_commit_prefix(&build.revision)
-    {
-        ensure!(
-            matches_commit(pin, &build.revision) || matches_commit(&build.revision, pin),
-            "Git 来源的固定提交与构建记录不匹配"
-        );
+    ensure!(!pin.trim().is_empty(), "Git 固定提交不能为空");
+    if let Some(build) = &origin.build {
+        if is_commit_prefix(pin) && is_commit_prefix(&build.revision) {
+            ensure!(
+                matches_commit(pin, &build.revision) || matches_commit(&build.revision, pin),
+                "Git 来源的固定提交与构建记录不匹配，请核对 source 和 build.revision"
+            );
+        } else {
+            ensure!(
+                pin == build.revision,
+                "Git 固定引用与 build.revision 不一致"
+            );
+        }
     }
     Ok(())
 }

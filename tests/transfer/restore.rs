@@ -378,10 +378,9 @@ fn offline_restore_rechecks_a_skipped_plugin_replaced_during_preparation() {
     let source = dir.join("source");
     let dest = dir.join("restored");
     let call = |home: &Path, args: &[&str], ok| run(home, dir, dir, args, ok);
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_dm"), dir.join("dm")).unwrap();
     let probe = plugin("@test/first", "1").replace(
         "#!/bin/sh",
-        "#!/bin/sh\nif [ -f replacement ]; then dm install --replace replacement >/dev/null || exit 1; fi",
+        "#!/bin/sh\nif [ -f updated.db ]; then /bin/mv updated.db restored/plugins.duckdb || exit 1; fi",
     );
     script(&dir.join("first"), &probe);
     script(&dir.join("kept"), &plugin("@test/kept", "1"));
@@ -390,9 +389,15 @@ fn offline_restore_rechecks_a_skipped_plugin_replaced_during_preparation() {
     call(&source, &["export", "--bundle", "kit"], true);
     call(&dest, &["install", "kept"], true);
 
-    // Probing the first entry replaces the second. Its old executable still
-    // exists for rollback and matches the bundle digest.
+    // Prepare both closed catalog snapshots using real installs. Swap them
+    // during the first probe so its five-second budget need not include a
+    // nested DuckDB startup. The old binary still exists for rollback.
+    let catalog = dest.join("plugins.duckdb");
+    fs::copy(&catalog, dir.join("original.db")).unwrap();
     script(&dir.join("replacement"), &plugin("@test/kept", "2"));
+    call(&dest, &["install", "--replace", "replacement"], true);
+    fs::rename(&catalog, dir.join("updated.db")).unwrap();
+    fs::rename(dir.join("original.db"), &catalog).unwrap();
     let error = call(&dest, &["install", "--offline", "kit"], false);
     assert!(error.contains("@test/kept 已被其他进程修改"), "{error}");
     assert!(call(&dest, &["show", "@test/first"], false).contains("找不到已安装的插件"));
@@ -400,7 +405,7 @@ fn offline_restore_rechecks_a_skipped_plugin_replaced_during_preparation() {
 }
 
 #[test]
-fn restore_rechecks_explicit_alias_ownership_after_preinstall_hook() {
+fn install_and_restore_recheck_explicit_alias_ownership_after_preinstall_hook() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let source = dir.join("original");
@@ -421,17 +426,20 @@ fi"#,
     call(&source, &["export", "--bundle", "kit"], true);
     call(&dest, &["install", "other"], true);
     fs::write(dir.join("enable-hook"), "").unwrap();
-    let error = call(&dest, &["install", "--offline", "kit"], false);
-    assert!(
-        error.contains("@local/other") && error.contains("@test/scan"),
-        "{error}"
-    );
-    assert!(call(&dest, &["scan", "--dameng-plugin-info"], true).contains("@local/other"));
-    assert!(call(&dest, &["show", "@test/scan"], false).contains("找不到已安装的插件"));
+    for args in [&["install", "scan"][..], &["install", "--offline", "kit"]] {
+        let error = call(&dest, args, false);
+        assert!(
+            error.contains("@local/other") && error.contains("@test/scan"),
+            "{error}"
+        );
+        assert!(call(&dest, &["scan", "--dameng-plugin-info"], true).contains("@local/other"));
+        assert!(call(&dest, &["show", "@test/scan"], false).contains("找不到已安装的插件"));
+        call(&dest, &["rename", "@local/other", "--reset"], true);
+    }
 }
 
 #[test]
-fn restore_detects_a_skipped_plugin_changed_by_a_pre_install_hook() {
+fn restore_blocks_renaming_a_skipped_plugin_in_a_pre_install_hook() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let src = dir.join("source");
@@ -463,9 +471,72 @@ fi"#,
         let call = |a: &[&str], ok| run(&dir.join(home), dir, dir, a, ok);
         call(&["install", "kept", "--as", "original"], true);
         let error = call(args, false);
-        assert!(error.contains("@test/kept 已被其他进程修改"), "{error}");
-        assert!(call(&["show", "changed"], true).contains("@test/kept"));
+        assert!(error.contains("无法锁定插件 @test/kept"), "{error}");
+        assert!(call(&["show", "original"], true).contains("@test/kept"));
         call(&["show", "@test/new"], false);
         assert_eq!(fs::read_dir(dir.join(home).join("bin")).unwrap().count(), 1);
     }
+}
+
+#[test]
+fn restore_protects_retained_plugins_during_hooks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let dst = dir.join("dst");
+    let src = dir.join("src");
+    let call = |home: &Path, args: &[&str], ok| run(home, dir, dir, args, ok);
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_dm"), dir.join("dm")).unwrap();
+    script(&dir.join("kept"), &plugin("@test/kept", "1"));
+    for home in [&src, &dst] {
+        call(home, &["install", "kept", "--as", "alias"], true);
+    }
+    let code = plugin("@test/new", "1").replace(
+        "#!/bin/sh",
+        r#"#!/bin/sh
+if [ "$1" = --dameng-plugin-hook ]; then
+    if [ -f enabled ]; then exec dm remove @test/kept; fi
+    exit 0
+fi"#,
+    ) + "echo 'hooks = [\"pre_install\"]'\n";
+    script(&dir.join("new"), &code);
+    call(&src, &["install", "new"], true);
+    call(&src, &["export", "--bundle", "kit"], true);
+    fs::write(dir.join("enabled"), "").unwrap();
+    let args = ["install", "--offline", "kit"];
+    let err = call(&dst, &args, false);
+    assert!(err.contains("无法锁定插件 @test/kept"), "{err}");
+    assert!(call(&dst, &["show", "alias"], true).contains("@test/kept"));
+    call(&dst, &["show", "@test/new"], false);
+    fs::remove_file(dir.join("enabled")).unwrap();
+    call(&dst, &args, true);
+    call(&dst, &["remove", "alias"], true);
+}
+
+#[test]
+fn foreign_file_manifest_uses_only_the_explicit_files_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let call = |args: &[&str], ok| run(dir, dir, dir, args, ok);
+    fs::create_dir_all(dir.join("files/@test")).unwrap();
+    script(&dir.join("files/@test/tool"), &plugin("@test/tool", "1"));
+    fs::write(
+        dir.join("foreign.toml"),
+        format!(
+            r#"format = 2
+target = "x86_64-pc-windows-msvc"
+[[plugins]]
+id = "@test/tool"
+version = "1"
+source = 'C:\plugins\tool.exe'
+sha256 = "{}"
+"#,
+            "0".repeat(64)
+        ),
+    )
+    .unwrap();
+    assert!(call(&["restore", "foreign.toml"], false).contains("无效的本地文件来源"));
+    let args = ["restore", "foreign.toml", "--files-dir", "files"];
+    call(&args, true);
+    assert!(call(&args, true).contains("已安装"));
+    assert!(call(&["show", "tool"], true).contains("files/@test/tool"));
 }

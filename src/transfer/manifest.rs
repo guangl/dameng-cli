@@ -36,7 +36,7 @@ impl Entry {
         self.version.as_deref().is_none_or(|v| v == version)
     }
 
-    fn validate(&self) -> Result<()> {
+    fn validate(&self, files_override: bool) -> Result<()> {
         validate_id(&self.id)?;
         if let Some(name) = &self.local_command {
             validate_local_command(name)?;
@@ -63,7 +63,8 @@ impl Entry {
                 ensure!(origin.build.is_none(), "Release 记录含有源码构建选项");
             }
             SourceKind::File(path) => ensure!(
-                path.is_absolute() && origin.build.is_none(),
+                origin.build.is_none()
+                    && (path.is_absolute() || (files_override && !path.as_os_str().is_empty())),
                 "无效的本地文件来源"
             ),
         }
@@ -87,18 +88,18 @@ impl Manifest {
             target: target.into(),
             plugins,
         };
-        manifest.validate()?;
+        manifest.validate(false)?;
         Ok(manifest)
     }
 
     // Both directions use the same rules. Never publish a manifest the reader
     // would reject, even when the source catalog predates these checks.
-    fn validate(&self) -> Result<()> {
+    fn validate(&self, files_override: bool) -> Result<()> {
         let mut ids = BTreeSet::new();
         let mut aliases = BTreeSet::new();
         for entry in &self.plugins {
             entry
-                .validate()
+                .validate(files_override)
                 .with_context(|| format!("检查清单中的插件 {}", entry.id))?;
             ensure!(
                 entry.version.is_some()
@@ -154,7 +155,13 @@ impl RestoreManifest {
                 entry.legacy_id = (entry.id != id).then(|| std::mem::replace(&mut entry.id, id));
             }
         }
-        manifest.validate()?;
+        for entry in &mut manifest.plugins {
+            entry.origin.normalize_git_hashes();
+        }
+        // Only the plugin ID is used under the supplied directory on this platform.
+        manifest.validate(
+            !same_target && matches!(input, RestoreInput::Manifest { files: Some(_), .. }),
+        )?;
         let entries = manifest
             .plugins
             .into_iter()

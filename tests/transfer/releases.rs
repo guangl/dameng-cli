@@ -612,3 +612,52 @@ fn target_bundle_downloads_checked_assets_and_defers_metadata_until_restore() {
         .contains("不是 Release 来源")
     );
 }
+
+#[test]
+fn failed_release_downloads_never_publish_partial_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let call = |args: &[&str], ok| run(dir, dir, dir, args, ok);
+    let download = |tag: &str| {
+        call(
+            &[
+                "download",
+                "--release",
+                "@test/sample",
+                "--tag",
+                tag,
+                "--output",
+                "out",
+            ],
+            false,
+        )
+    };
+    assert!(download("..").contains("无效的 Release 标签"));
+    script(&dir.join("sample"), &plugin("@test/sample", "1"));
+    call(&["install", "sample"], true);
+    script(
+        &dir.join("curl"),
+        r#"#!/bin/sh
+for url in "$@"; do :; done
+case "$url" in
+  */test/sample/releases/tags/v1%2Fbeta) exec /bin/cat release ;;
+  */test/sample/releases/assets/1) echo partial; echo failed-write >&2; exit 23 ;;
+  *) exit 22 ;;
+esac
+"#,
+    );
+    let release = |tag: &str| {
+        let data = serde_json::json!({"tag_name": tag,"assets":[{"name":format!("sample-{}",env!("DM_TARGET")),"id":1,"digest":"sha256:abc"}]});
+        fs::write(dir.join("release"), data.to_string()).unwrap();
+    };
+    release("v1");
+    assert!(download("v1/beta").contains("Release 标签不匹配"));
+    release("v1/beta");
+    let error = download("v1/beta");
+    assert!(
+        error.contains("failed-write") && error.contains("DM-CURL"),
+        "{error}"
+    );
+    assert!(!dir.join("out").exists());
+    assert!(call(&["install", "./absent"], false).contains("无法打开本地文件"));
+}
