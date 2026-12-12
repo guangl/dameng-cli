@@ -23,14 +23,7 @@ pub async fn execute(config: Config, action: Action, home: Option<&Path>) -> Res
             dispatch::run(&config, name, args, home)
         }
         Action::Rename { selector, name, .. } => {
-            let command = blocking(move || {
-                Catalog::open(&config.data)?.rename_command(
-                    &config.data,
-                    &selector,
-                    name.as_deref(),
-                )
-            })
-            .await?;
+            let command = blocking(move || install::rename(&config, &selector, name)).await?;
             outln!("{command}")
         }
         Action::Config { path } => inspect::config(&config, path),

@@ -1,26 +1,34 @@
+mod batch;
 mod candidate;
+mod program;
 mod publish;
 
 use std::fs;
-use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, Change};
 use crate::plugins::hooks::{self, Hook};
 use crate::runtime::blocking;
 use crate::runtime::config::Config;
 use crate::runtime::diagnostics::outln;
-use candidate::temporary_program;
+use program::{discard, executable_name, require_executable, temporary_program};
 
-pub use candidate::{Candidate, require_program, source_info};
-pub use publish::{Publish, commit_batch};
+pub use batch::InstallBatch;
+pub use candidate::{Candidate, source_info};
+pub use program::require_program;
+pub use publish::Publish;
 
-fn executable_name(path: &Path) -> Result<String> {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .map(str::to_owned)
-        .context("无法读取暂存插件的程序文件名")
+pub fn rename(config: &Config, selector: &str, name: Option<String>) -> Result<String> {
+    let db = Catalog::open(&config.data)?;
+    let old = db.select_installed(selector)?;
+    let id = &old.info.id;
+    let _lock = hooks::lock(&config.data, id)?;
+    let mut info = old.info.clone();
+    info.local_command = name;
+    db.check_changes([Change::install(&info, Some(&old))])?;
+    db.set_alias(id, info.local_command.as_deref())?;
+    Ok(info.command_name().to_owned())
 }
 
 pub fn rollback(config: &Config, selector: &str) -> Result<()> {
@@ -28,27 +36,25 @@ pub fn rollback(config: &Config, selector: &str) -> Result<()> {
     let current = db.select_installed(selector)?;
     let id = &current.info.id;
     let _lock = hooks::lock(&config.data, id)?;
-    let tx = db.conn.transaction()?;
-    let mut previous = crate::catalog::take_previous(&tx, id)?
+    let mut previous = db
+        .previous(id)?
         .with_context(|| format!("{id} 没有可回退的上一版程序"))?;
     let path = config.plugins.join(&previous.executable);
-    require_program(
-        &path,
-        format_args!("找不到 {id} 的上一版程序 {}", path.display()),
-    )?;
+    require_executable(&path, id).with_context(|| format!("无法使用 {id} 的上一版程序"))?;
     // Concurrent probes identify an installation by its executable name. Reactivating
     // the old name would let work started before the upgrade overwrite this rollback.
-    let restored = temporary_program(&config.plugins)?;
+    let mut restored = temporary_program(&config.plugins)?;
     fs::copy(&path, &restored)?;
     previous.executable = executable_name(&restored)?;
-    previous.info.local_command = current.info.local_command;
+    previous
+        .info
+        .local_command
+        .clone_from(&current.info.local_command);
     previous.index = None;
-    previous.write(&tx)?;
-    let restored = restored.keep()?;
-    if let Err(err) = tx.commit() {
-        discard(restored);
-        return Err(err.into());
-    }
+    require_executable(&restored, id)?;
+    db.check_changes([Change::install(&previous.info, Some(&current))])?;
+    db.restore_previous(&previous)?;
+    restored.disable_cleanup(true);
     discard(path);
     discard(config.plugins.join(current.executable));
     outln!(
@@ -80,14 +86,4 @@ pub async fn remove(config: &Config, selector: &str) -> Result<String> {
     discard(path);
     result.with_context(|| format!("{id} 已移除，后置钩子未完成"))?;
     Ok(id)
-}
-
-fn discard(path: PathBuf) {
-    if let Err(e) = fs::remove_file(&path)
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        crate::runtime::diagnostics::warn(
-            anyhow::Error::from(e).context(format!("旧程序 {} 清理失败", path.display())),
-        );
-    }
 }

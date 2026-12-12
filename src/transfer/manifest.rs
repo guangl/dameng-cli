@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -87,7 +87,6 @@ impl Manifest {
 
 pub(super) struct RestoreManifest {
     pub(super) entries: Vec<(Entry, String)>,
-    pub(super) aliases: BTreeMap<String, String>,
     pub(super) same_target: bool,
 }
 
@@ -120,7 +119,7 @@ impl RestoreManifest {
             manifest.plugins.len()
         );
         let mut ids = BTreeSet::new();
-        let mut aliases = BTreeMap::new();
+        let mut aliases = BTreeSet::new();
         let mut entries = Vec::new();
         for mut entry in manifest.plugins {
             let relative_path = entry.id.clone();
@@ -136,17 +135,13 @@ impl RestoreManifest {
                 "清单缺少插件版本"
             );
             if let Some(alias) = &entry.local_command {
-                ensure!(
-                    aliases.insert(alias.clone(), entry.id.clone()).is_none(),
-                    "清单中命令名 {alias} 重复"
-                );
+                ensure!(aliases.insert(alias.clone()), "清单中命令名 {alias} 重复");
             }
             ensure!(ids.insert(entry.id.clone()), "清单中插件 {} 重复", entry.id);
             entries.push((entry, relative_path));
         }
         Ok(Self {
             entries,
-            aliases,
             same_target,
         })
     }

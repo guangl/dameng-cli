@@ -104,36 +104,56 @@ pub fn command_prefix(home: Option<&Path>) -> String {
     }
 }
 
-pub fn print_example(config: &Config, info: &PluginInfo, home: Option<&Path>) -> Result<()> {
-    let prefix = command_prefix(home);
-    // Resolve the current name just as dispatch would, including any concurrent rename.
-    match Catalog::read(&config.data).and_then(|db| db.resolve_command(&info.id)) {
-        Ok(Some(installed)) => {
-            let example = installed
-                .info
-                .capabilities
-                .example
-                .as_deref()
-                .or_else(|| default_example(&info.id, &installed.origin.source));
-            if let Some(example) = example {
-                outln!(
-                    "用法示例：{prefix} {} {example}",
-                    installed.info.command_name()
-                )?;
-            } else {
-                outln!(
-                    "查看插件详情：{prefix} show {}",
-                    installed.info.command_name()
-                )?;
+pub fn print_installed(
+    config: &Config,
+    ids: &[String],
+    home: Option<&Path>,
+    action: &str,
+) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    // Use a single post-hook snapshot. Release the catalog before writing to a pipe.
+    let examples = match Catalog::read(&config.data) {
+        Ok(db) => ids
+            .iter()
+            .map(|id| db.resolve_command(id))
+            .collect::<Vec<_>>(),
+        Err(err) => {
+            crate::runtime::diagnostics::warn(err.context("暂无法读取已安装插件的示例命令"));
+            for id in ids {
+                outln!("{action} {id}")?;
             }
             return Ok(());
         }
-        Ok(None) => return Ok(()),
-        Err(err) => crate::runtime::diagnostics::warn(
-            err.context(format!("暂无法显示 {} 的示例命令", info.id)),
-        ),
+    };
+    let prefix = command_prefix(home);
+    for (id, result) in ids.iter().zip(examples) {
+        outln!("{action} {id}")?;
+        match result {
+            Ok(Some(installed)) => {
+                let example = installed
+                    .info
+                    .capabilities
+                    .example
+                    .as_deref()
+                    .or_else(|| default_example(id, &installed.origin.source));
+                let name = installed.info.command_name();
+                if let Some(example) = example {
+                    outln!("用法示例：{prefix} {name} {example}")?;
+                } else {
+                    outln!("查看插件详情：{prefix} show {name}")?;
+                }
+            }
+            Ok(None) => (),
+            Err(err) => {
+                crate::runtime::diagnostics::warn(
+                    err.context(format!("暂无法显示 {id} 的示例命令")),
+                );
+                outln!("查看插件详情：{prefix} show {id}")?;
+            }
+        }
     }
-    outln!("查看插件详情：{prefix} show {}", info.id)?;
     Ok(())
 }
 

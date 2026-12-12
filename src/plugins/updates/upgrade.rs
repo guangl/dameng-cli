@@ -74,7 +74,7 @@ async fn upgrade_release(
     }
     let (candidate, origin) = release::prepare(&config.plugins, repo, Some(latest), None).await?;
     candidate
-        .publish(config, origin, install::Publish::Upgrade(plugin.clone()))
+        .publish(config, origin, install::Publish::Upgrade(plugin))
         .await?;
     Ok(Outcome::Detail(format!("已升级 Release {tag} → {latest}")))
 }
@@ -113,7 +113,7 @@ async fn upgrade_git(
         ..plugin.origin.clone()
     };
     candidate
-        .publish(config, origin, install::Publish::Upgrade(plugin.clone()))
+        .publish(config, origin, install::Publish::Upgrade(plugin))
         .await?;
     Ok(Outcome::Detail(format!("已升级到提交 {short}")))
 }
@@ -145,7 +145,7 @@ async fn upgrade_file(
                 .publish(
                     config,
                     plugin.origin.clone(),
-                    install::Publish::Upgrade(plugin.clone()),
+                    install::Publish::Upgrade(plugin),
                 )
                 .await?;
             Ok(Outcome::Detail(format!("已升级 {old} → {latest}")))

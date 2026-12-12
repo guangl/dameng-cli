@@ -422,3 +422,43 @@ fi"#,
     assert!(call(&dest, &["scan", "--dameng-plugin-info"], true).contains("@local/other"));
     assert!(call(&dest, &["show", "@test/scan"], false).contains("找不到已安装的插件"));
 }
+
+#[test]
+fn restore_detects_a_skipped_plugin_changed_by_a_pre_install_hook() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let src = dir.join("source");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_dm"), dir.join("dm")).unwrap();
+    let code = plugin("@test/new", "1").replace(
+        "#!/bin/sh",
+        r#"#!/bin/sh
+if [ "$1" = --dameng-plugin-hook ]; then
+    if [ -f enable-hook ]; then dm rename @test/kept changed || exit 1; fi
+    exit 0
+fi"#,
+    ) + "echo 'hooks = [\"pre_install\"]'\n";
+    script(&dir.join("new"), &code);
+    script(&dir.join("kept"), &plugin("@test/kept", "1"));
+    run(&src, dir, dir, &["install", "new"], true);
+    run(
+        &src,
+        dir,
+        dir,
+        &["install", "kept", "--as", "original"],
+        true,
+    );
+    run(&src, dir, dir, &["export", "--bundle", "kit"], true);
+    fs::write(dir.join("enable-hook"), "").unwrap();
+    for (home, args) in [
+        ("offline", &["install", "--offline", "kit"][..]),
+        ("manifest", &["restore", "kit/manifest.toml"]),
+    ] {
+        let call = |a: &[&str], ok| run(&dir.join(home), dir, dir, a, ok);
+        call(&["install", "kept", "--as", "original"], true);
+        let error = call(args, false);
+        assert!(error.contains("@test/kept 已被其他进程修改"), "{error}");
+        assert!(call(&["show", "changed"], true).contains("@test/kept"));
+        call(&["show", "@test/new"], false);
+        assert_eq!(fs::read_dir(dir.join(home).join("bin")).unwrap().count(), 1);
+    }
+}

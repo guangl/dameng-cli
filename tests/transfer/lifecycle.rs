@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
@@ -308,4 +309,44 @@ fn preview_lists_updates_and_errors_but_groups_unaffected_plugins() {
             .contains("@test/missing")
     );
     assert!(run(dir, dir, dir, &["upgrade", "-n", "current"], true).contains("已是最新版本 2"));
+}
+
+#[test]
+fn rollback_keeps_the_active_version_if_the_backup_lost_execute_permission() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let call = |args: &[&str], ok| run(dir, dir, dir, args, ok);
+    script(&dir.join("tool"), &plugin("@test/tool", "1"));
+    call(&["install", "tool"], true);
+    let backup = call(&["show", "tool", "--path"], true);
+    script(&dir.join("tool"), &plugin("@test/tool", "2"));
+    call(&["upgrade", "tool"], true);
+    fs::set_permissions(backup.trim(), fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(call(&["rollback", "tool"], false).contains("执行权限"));
+    assert!(call(&["tool", "--dameng-plugin-info"], true).contains("version = \"2\""));
+    fs::set_permissions(backup.trim(), fs::Permissions::from_mode(0o700)).unwrap();
+    call(&["rollback", "tool"], true);
+    assert!(call(&["tool", "--dameng-plugin-info"], true).contains("version = \"1\""));
+}
+
+#[test]
+fn publication_checks_the_staged_program_after_pre_upgrade() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let call = |args: &[&str], ok| run(dir, dir, dir, args, ok);
+    script(&dir.join("tool"), &plugin("@test/tool", "1"));
+    call(&["install", "tool"], true);
+    let original = call(&["show", "tool", "--path"], true);
+    let code = plugin("@test/tool", "2").replace(
+        "#!/bin/sh",
+        r#"#!/bin/sh
+if [ "$1" = --dameng-plugin-hook ]; then
+    /bin/chmod 600 "$0"
+    exit
+fi"#,
+    ) + "echo 'hooks = [\"pre_upgrade\"]'\n";
+    script(&dir.join("tool"), &code);
+    assert!(call(&["upgrade", "tool"], false).contains("执行权限"));
+    assert_eq!(call(&["show", "tool", "--path"], true), original);
+    assert_eq!(fs::read_dir(dir.join("bin")).unwrap().count(), 1);
 }

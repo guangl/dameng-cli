@@ -290,3 +290,41 @@ fn completion_uses_active_home_and_never_changes_the_catalog() {
     assert!(!complete(&["--home", path, "rollback", "sql"]).contains("sql-check"));
     assert!(!other.exists());
 }
+
+#[test]
+fn explicit_commands_survive_conflicting_defaults_and_rollback() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let call = |args: &[&str], ok| run(dir, dir, dir, args, ok);
+    let program = |version, name| {
+        script(
+            &dir.join("tool"),
+            &(plugin("@test/tool", version) + &format!("echo 'command = \"{name}\"'\n")),
+        );
+    };
+    program("1", "report");
+    call(&["install", "tool"], true);
+    program("2", "index");
+    call(&["upgrade", "report"], true);
+    script(&dir.join("other"), &plugin("@test/other", "1"));
+    call(&["install", "other", "--as", "report"], true);
+    let conflict = |args: &[&str]| {
+        let error = call(args, false);
+        assert!(
+            error.contains("@test/other") && error.contains("@test/tool"),
+            "{error}"
+        );
+        assert!(call(&["report", "--dameng-plugin-info"], true).contains("@test/other"));
+    };
+    conflict(&["rollback", "index"]);
+    program("3", "report");
+    call(&["update"], true);
+    conflict(&["upgrade", "index"]);
+    conflict(&["install", "tool", "--replace"]);
+    call(&["rename", "index", "safe"], true);
+    call(&["rollback", "safe"], true);
+    conflict(&["rename", "safe", "--reset"]);
+    call(&["remove", "@test/other"], true);
+    call(&["rename", "safe", "--reset"], true);
+    assert!(call(&["report", "--dameng-plugin-info"], true).contains("@test/tool"));
+}
