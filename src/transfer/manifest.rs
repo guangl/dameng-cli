@@ -33,7 +33,7 @@ impl Entry {
         self.version.as_deref().is_none_or(|v| v == version)
     }
 
-    pub(super) fn validate(&self) -> Result<()> {
+    pub(super) fn validate(&self, files_override: bool) -> Result<()> {
         validate_id(&self.id)?;
         if let Some(name) = &self.local_command {
             validate_local_command(name)?;
@@ -52,18 +52,19 @@ impl Entry {
         match origin.kind() {
             SourceKind::GitHub { url } => {
                 github::git_url(url)?;
-                if let Some(pin) = origin.pinned_revision()
-                    && let Some(build) = &origin.build
-                {
-                    // Legacy offline bundles can contain matching, case-sensitive ref names.
+                if let Some(pin) = origin.pinned_revision() {
                     ensure!(
-                        !pin.is_empty()
-                            && (pin == build.revision
-                                || (pin.bytes().all(|b| b.is_ascii_hexdigit())
-                                    && pin.eq_ignore_ascii_case(&build.revision))),
-                        "{} 的 Git 固定提交与构建记录不一致，请核对 source 和 build.revision",
+                        !pin.trim().is_empty(),
+                        "{} 的 Git 固定提交不能为空",
                         self.id
                     );
+                    if let Some(build) = &origin.build {
+                        ensure!(
+                            pin == build.revision,
+                            "{} 的 Git 固定提交与构建记录不一致，请核对 source 和 build.revision",
+                            self.id
+                        );
+                    }
                 }
             }
             SourceKind::Release { repo, .. } => {
@@ -71,7 +72,8 @@ impl Entry {
                 ensure!(origin.build.is_none(), "Release 记录含有源码构建选项");
             }
             SourceKind::File(path) => ensure!(
-                path.is_absolute() && origin.build.is_none(),
+                origin.build.is_none()
+                    && (path.is_absolute() || (files_override && !path.as_os_str().is_empty())),
                 "无效的本地文件来源"
             ),
         }
@@ -141,7 +143,12 @@ impl RestoreManifest {
                 entry.id = migrate_id(&entry.id, &entry.origin.source)?;
                 entry.legacy_id = (relative_path != entry.id).then(|| relative_path.clone());
             }
-            entry.validate()?;
+            entry.origin.normalize_git_hashes();
+            // With --files-dir only the validated plugin ID is joined to the
+            // supplied directory. The original path may use another OS syntax.
+            entry.validate(
+                !same_target && matches!(input, RestoreInput::Manifest { files: Some(_), .. }),
+            )?;
             ensure!(
                 entry.version.is_some()
                     || (manifest.format == 3

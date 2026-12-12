@@ -196,18 +196,64 @@ mod tests {
     use super::*;
 
     #[test]
-    fn disk_errors_keep_native_reason_and_use_distinct_dm_codes() {
+    fn system_errors_keep_native_reason_and_use_distinct_dm_codes() {
         for (errno, code) in [
             (libc::ENOSPC, "DM-IO-SPACE"),
             (libc::EROFS, "DM-IO-READONLY"),
             (libc::EIO, "DM-IO-DEVICE"),
             (libc::EDQUOT, "DM-IO-QUOTA"),
+            (libc::EFBIG, "DM-IO-SIZE"),
+            (libc::ENOTDIR, "DM-IO-PATH"),
+            (libc::EEXIST, "DM-IO-EXISTS"),
+            (libc::EPIPE, "DM-IO-PIPE"),
+            (libc::ESTALE, "DM-IO-STALE"),
+            (libc::ENOMEM, "DM-IO-MEMORY"),
+            (libc::ELOOP, "DM-IO-PATH"),
+            (libc::ENOEXEC, "DM-IO-EXEC"),
+            #[cfg(target_os = "macos")]
+            (libc::EBADARCH, "DM-IO-EXEC"),
+            (libc::ENOLCK, "DM-IO-BUSY"),
+            (libc::EMFILE, "DM-IO-HANDLES"),
+            (libc::EINVAL, "DM-IO-OTHER"),
         ] {
             let cause = io::Error::from_raw_os_error(errno);
             let native = cause.to_string();
             let message = describe(&anyhow::Error::from(cause).context("写入导出文件"));
             assert!(message.starts_with(&format!("[{code}]")));
             assert!(message.contains("写入导出文件") && message.contains(&native));
+        }
+    }
+
+    #[test]
+    fn output_and_encoding_errors_preserve_context() {
+        let pipe =
+            anyhow::Error::from(io::Error::from(ErrorKind::BrokenPipe)).context(StdoutFailure);
+        let message = describe(&pipe);
+        assert!(message.starts_with("[DM-IO-PIPE]") && message.contains("写入标准输出失败"));
+        let invalid = io::Error::new(ErrorKind::InvalidData, "non-UTF8 manifest");
+        let message = describe(&invalid.into());
+        assert!(message.starts_with("[DM-IO-DATA]") && message.contains("non-UTF8 manifest"));
+    }
+
+    #[test]
+    fn curl_failures_preserve_status_and_suggest_the_right_remedy() {
+        use std::os::unix::process::ExitStatusExt;
+        for (code, hint) in [
+            (6, "DNS"),
+            (28, "超时"),
+            (22, "HTTP"),
+            (23, "写入"),
+            (60, "TLS"),
+            (1, "下载地址"),
+        ] {
+            let status = ExitStatus::from_raw(code << 8);
+            let message = describe(&anyhow::Error::new(CurlFailure(status)));
+            assert!(
+                message.starts_with("[DM-CURL]")
+                    && message.contains(hint)
+                    && message.contains(&status.to_string()),
+                "{message}"
+            );
         }
     }
 }

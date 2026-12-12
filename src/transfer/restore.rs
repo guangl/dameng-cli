@@ -6,8 +6,8 @@ use anyhow::{Context, Result, ensure};
 use super::RestoreInput;
 use super::manifest::{Entry, RestoreManifest};
 use crate::catalog::{Catalog, Installed, PluginInfo, Source};
-use crate::plugins::discovery;
 use crate::plugins::install::{self, Candidate};
+use crate::plugins::{discovery, hooks};
 use crate::runtime::config::Config;
 use crate::runtime::diagnostics::outln;
 use crate::runtime::{blocking, checksum};
@@ -277,9 +277,13 @@ pub async fn restore(
         )
         .await?;
     }
+    // Stage and rename lock changed entries. Protect retained entries too, from
+    // the final snapshot through the hooks, without holding a catalog lock.
+    let mut retained_locks = Vec::new();
     if batched {
-        // Preparation may run plugin code after the snapshot. Stage and rename
-        // recheck changed entries themselves. validate_commands checks requested aliases.
+        for id in plan.unchanged.keys() {
+            retained_locks.push(hooks::lock(&config.data, id)?);
+        }
         plan.recheck_unchanged(config).await?;
     }
     plan.apply(config, &manifest.aliases, home).await

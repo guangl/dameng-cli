@@ -1729,3 +1729,194 @@ fn legacy_alias_collision_blocks_export_until_renamed() {
     call(&["rename", "@test/owner", "fixed"], true);
     call(&["export", "--bundle", "kit"], true);
 }
+
+#[test]
+fn restore_protects_retained_plugins_during_hooks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let dst = dir.join("dst");
+    let src = dir.join("src");
+    let call = |home: &Path, args: &[&str], ok| run(home, dir, dir, args, ok);
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_dm"), dir.join("dm")).unwrap();
+    script(&dir.join("kept"), &plugin("@test/kept", "1"));
+    for home in [&src, &dst] {
+        call(home, &["install", "kept", "--as", "alias"], true);
+    }
+    let code = plugin("@test/new", "1").replace(
+        "#!/bin/sh",
+        r#"#!/bin/sh
+if [ "$1" = --dameng-plugin-hook ]; then
+    if [ -f enabled ]; then exec dm remove @test/kept; fi
+    exit 0
+fi"#,
+    ) + "echo 'hooks = [\"pre_install\"]'\n";
+    script(&dir.join("new"), &code);
+    call(&src, &["install", "new"], true);
+    call(&src, &["export", "--bundle", "kit"], true);
+    fs::write(dir.join("enabled"), "").unwrap();
+    let args = ["install", "--offline", "kit"];
+    let err = call(&dst, &args, false);
+    assert!(err.contains("无法锁定插件 @test/kept"), "{err}");
+    assert!(call(&dst, &["show", "alias"], true).contains("@test/kept"));
+    call(&dst, &["show", "@test/new"], false);
+    fs::remove_file(dir.join("enabled")).unwrap();
+    call(&dst, &args, true);
+    call(&dst, &["remove", "alias"], true);
+}
+
+#[test]
+fn git_bundle_validates_pins_and_compares_hashes_by_value() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let dst = dir.join("dst");
+    let src = dir.join("src");
+    script(&dir.join("tool"), &plugin("@test/tool", "1"));
+    run(&src, dir, dir, &["install", "tool"], true);
+    run(&src, dir, dir, &["export", "--bundle", "kit"], true);
+    let path = dir.join("kit/manifest.toml");
+    let base = fs::read_to_string(&path).unwrap();
+    let restore = |pin: &str, revision: Option<&str>, ok| {
+        let mut manifest: toml::Table = toml::from_str(&base).unwrap();
+        let entry = manifest["plugins"][0].as_table_mut().unwrap();
+        entry.insert(
+            "source".into(),
+            format!("https://github.com/Test/Tool.git@{pin}").into(),
+        );
+        if let Some(rev) = revision {
+            entry.insert(
+                "build".into(),
+                toml::Value::try_from(serde_json::json!({"revision":rev})).unwrap(),
+            );
+        }
+        fs::write(&path, toml::to_string(&manifest).unwrap()).unwrap();
+        run(&dst, dir, dir, &["install", "--offline", "kit"], ok)
+    };
+    for rev in [None, Some("")] {
+        assert!(restore("", rev, false).contains("固定提交不能为空"));
+    }
+    assert!(restore("refs/tags/V1", Some("refs/tags/v1"), false).contains("不一致"));
+    let sha = "ab".repeat(20);
+    let upper = sha.to_ascii_uppercase();
+    restore(&sha, Some(&sha), true);
+    assert!(restore(&upper, Some(&upper), true).contains("已安装"));
+    assert!(restore(&sha, Some(&upper), true).contains("已安装"));
+    let info = run(&dst, dir, dir, &["show", "tool"], true);
+    assert!(info.contains(&format!("Test/Tool.git@{sha}")));
+    run(&dst, dir, dir, &["remove", "tool"], true);
+    restore("refs/tags/V1", None, true);
+    assert!(run(&dst, dir, dir, &["upgrade", "-n", "tool"], true).contains("refs/tags/V1"));
+}
+
+#[test]
+fn foreign_file_manifest_uses_only_the_explicit_files_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let call = |args: &[&str], ok| run(dir, dir, dir, args, ok);
+    fs::create_dir_all(dir.join("files/@test")).unwrap();
+    script(&dir.join("files/@test/tool"), &plugin("@test/tool", "1"));
+    fs::write(
+        dir.join("foreign.toml"),
+        format!(
+            r#"format = 2
+target = "x86_64-pc-windows-msvc"
+[[plugins]]
+id = "@test/tool"
+version = "1"
+source = 'C:\plugins\tool.exe'
+sha256 = "{}"
+"#,
+            "0".repeat(64)
+        ),
+    )
+    .unwrap();
+    assert!(call(&["restore", "foreign.toml"], false).contains("无效的本地文件来源"));
+    let args = ["restore", "foreign.toml", "--files-dir", "files"];
+    call(&args, true);
+    assert!(call(&args, true).contains("已安装"));
+    assert!(call(&["show", "tool"], true).contains("files/@test/tool"));
+}
+
+#[test]
+fn powershell_completion_distinguishes_management_from_execution() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let home = dir.join("plugin home");
+    let complete = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_dm"))
+            .env("DM_COMPLETE", "powershell")
+            .env("DAMENG_CLI_HOME", dir.join("unused"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert!(complete(&[]).contains("Register-ArgumentCompleter"));
+    assert!(complete(&["--", "dm", "ins"]).contains("install"));
+    for author in ["alice", "bob", "carol"] {
+        script(
+            &dir.join("candidate"),
+            &plugin(&format!("@{author}/scan"), "1"),
+        );
+        run(&home, dir, dir, &["install", "candidate"], true);
+    }
+    let option = format!("--home={}", home.display());
+    let manage = complete(&["--", "dm", &option, "remove", "@"]);
+    let overview = run(&home, dir, dir, &[], true);
+    for author in ["alice", "bob", "carol"] {
+        let id = format!("@{author}/scan");
+        assert!(manage.contains(&id), "{manage}");
+        assert!(overview.contains(&id) && overview.contains("重名"));
+    }
+    assert!(!complete(&["--", "dm", &option, "run", "sc"]).contains("scan"));
+    assert!(!dir.join("unused").exists());
+}
+
+#[test]
+fn failed_release_downloads_never_publish_partial_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let call = |args: &[&str], ok| run(dir, dir, dir, args, ok);
+    let download = |tag: &str| {
+        call(
+            &[
+                "download",
+                "--release",
+                "@test/sample",
+                "--tag",
+                tag,
+                "--output",
+                "out",
+            ],
+            false,
+        )
+    };
+    assert!(download("..").contains("无效的 Release 标签"));
+    script(&dir.join("sample"), &plugin("@test/sample", "1"));
+    call(&["install", "sample"], true);
+    script(
+        &dir.join("curl"),
+        r#"#!/bin/sh
+for url in "$@"; do :; done
+case "$url" in
+  */test/sample/releases/tags/v1%2Fbeta) exec /bin/cat release ;;
+  */test/sample/releases/assets/1) echo partial; echo failed-write >&2; exit 23 ;;
+  *) exit 22 ;;
+esac
+"#,
+    );
+    let release = |tag: &str| {
+        let data = serde_json::json!({"tag_name": tag,"assets":[{"name":format!("sample-{}",env!("DM_TARGET")),"id":1,"digest":"sha256:abc"}]});
+        fs::write(dir.join("release"), data.to_string()).unwrap();
+    };
+    release("v1");
+    assert!(download("v1/beta").contains("Release 标签不匹配"));
+    release("v1/beta");
+    let error = download("v1/beta");
+    assert!(
+        error.contains("failed-write") && error.contains("DM-CURL"),
+        "{error}"
+    );
+    assert!(!dir.join("out").exists());
+    assert!(call(&["install", "./absent"], false).contains("无法打开本地文件"));
+}

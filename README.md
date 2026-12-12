@@ -195,3 +195,17 @@ ORDER BY id;
 | `src/catalog/` | 插件元数据、DuckDB 表结构、迁移及查询。建表脚本位于 `schema.sql`。 |
 | `src/transfer/` | 插件导出、离线包清单和恢复。 |
 | `src/runtime/` | 配置、日志、错误诊断、文件校验及阻塞任务执行。 |
+
+## 测试与覆盖率
+
+运行 `cargo test --locked` 测试默认内嵌 DuckDB 的构建。CI 还会在 macOS 上使用动态库运行全套 Rust 测试，项目行覆盖率低于 95% 时检查失败并阻止发布。使用 rustup 和 Homebrew 时可在本机复现。
+
+```sh
+rustup component add llvm-tools-preview
+cargo install cargo-llvm-cov --version 0.8.7 --locked
+brew install duckdb
+export DUCKDB_LIB_DIR="$(brew --prefix duckdb)/lib"
+cargo llvm-cov --locked --no-default-features --summary-only --fail-under-lines 95
+```
+
+统计范围为当前平台编译的 Rust 代码。Shell 和 PowerShell 安装脚本由各自的平台测试验证。

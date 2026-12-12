@@ -80,7 +80,7 @@ pub fn export(config: &Config, destination: &Path, bundle: bool) -> Result<()> {
                 sha256: hash,
                 origin: item.origin,
             };
-            entry.validate()?;
+            entry.validate(false)?;
             entries.push(entry);
         }
     }

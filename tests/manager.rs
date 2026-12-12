@@ -383,6 +383,11 @@ version = "1.0.0"
         ));
     }
     fs::write(dir.join("catalog-v2.toml"), records).unwrap();
+    // Finish the legacy migration before timing the two concurrent probes.
+    let listing = call(dir, &["list"], true);
+    for id in ["vanished", "healthy", "broken"] {
+        assert!(listing.contains(&format!("@test/{id}")), "{listing}");
+    }
     let git = dir.join("git");
     fs::write(
         &git,
@@ -405,12 +410,25 @@ echo '0123456789abcdef0123456789abcdef01234567 HEAD'
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !dir.join("vanished.git.started").exists() || !dir.join("healthy.git.started").exists() {
-        if Instant::now() >= deadline {
+    let mut deadline = Instant::now() + Duration::from_secs(60);
+    let mut started = false;
+    loop {
+        let vanished = dir.join("vanished.git.started").exists();
+        let healthy = dir.join("healthy.git.started").exists();
+        if vanished && healthy {
+            break;
+        }
+        if !started && (vanished || healthy) {
+            started = true;
+            deadline = Instant::now() + Duration::from_secs(10);
+        }
+        if Instant::now() >= deadline || update.try_wait().unwrap().is_some() {
             fs::write(dir.join("resume"), "").unwrap();
             let _ = update.kill();
-            panic!("the two source probes did not overlap");
+            let result = update.wait_with_output().unwrap();
+            panic!(
+                "source probes did not overlap (vanished={vanished}, healthy={healthy}): {result:?}"
+            );
         }
         std::thread::sleep(Duration::from_millis(10));
     }
