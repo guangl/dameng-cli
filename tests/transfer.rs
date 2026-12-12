@@ -1534,10 +1534,9 @@ fn offline_restore_rechecks_a_skipped_plugin_replaced_during_preparation() {
     let source = dir.join("source");
     let dest = dir.join("restored");
     let call = |home: &Path, args: &[&str], ok| run(home, dir, dir, args, ok);
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_dm"), dir.join("dm")).unwrap();
     let probe = plugin("@test/first", "1").replace(
         "#!/bin/sh",
-        "#!/bin/sh\nif [ -f replacement ]; then dm install --replace replacement >/dev/null || exit 1; fi",
+        "#!/bin/sh\nif [ -f updated.db ]; then /bin/mv updated.db restored/plugins.duckdb || exit 1; fi",
     );
     script(&dir.join("first"), &probe);
     script(&dir.join("kept"), &plugin("@test/kept", "1"));
@@ -1546,9 +1545,15 @@ fn offline_restore_rechecks_a_skipped_plugin_replaced_during_preparation() {
     call(&source, &["export", "--bundle", "kit"], true);
     call(&dest, &["install", "kept"], true);
 
-    // Probing the first entry replaces the second. Its old executable still
-    // exists for rollback and matches the bundle digest.
+    // Prepare both closed catalog snapshots using real installs. Swap them
+    // during the first probe so its five-second budget need not include a
+    // nested DuckDB startup. The old binary still exists for rollback.
+    let catalog = dest.join("plugins.duckdb");
+    fs::copy(&catalog, dir.join("original.db")).unwrap();
     script(&dir.join("replacement"), &plugin("@test/kept", "2"));
+    call(&dest, &["install", "--replace", "replacement"], true);
+    fs::rename(&catalog, dir.join("updated.db")).unwrap();
+    fs::rename(dir.join("original.db"), &catalog).unwrap();
     let error = call(&dest, &["install", "--offline", "kit"], false);
     assert!(error.contains("@test/kept 已被其他进程修改"), "{error}");
     assert!(call(&dest, &["show", "@test/first"], false).contains("找不到已安装的插件"));
